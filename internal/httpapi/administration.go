@@ -270,15 +270,24 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 		Score               *int64  `json:"score"`
 		ScoreReason         string  `json:"scoreReason"`
 		NewPassword         *string `json:"newPassword"`
+		NewEmail            *string `json:"newEmail"`
 		CharacterLimit      *int64  `json:"characterLimit"`
 		ClearCharacterLimit bool    `json:"clearCharacterLimit"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Banned == nil && body.IsAdmin == nil && body.EmailVerified == nil && body.Score == nil && body.NewPassword == nil && body.CharacterLimit == nil && !body.ClearCharacterLimit {
+	if body.Banned == nil && body.IsAdmin == nil && body.EmailVerified == nil && body.Score == nil && body.NewPassword == nil && body.NewEmail == nil && body.CharacterLimit == nil && !body.ClearCharacterLimit {
 		failure(w, 400, "请选择用户变更")
 		return
+	}
+	if body.NewEmail != nil {
+		trimmed := strings.TrimSpace(*body.NewEmail)
+		if !validEmail(trimmed) {
+			failure(w, 400, "新邮箱格式无效")
+			return
+		}
+		body.NewEmail = &trimmed
 	}
 	if body.EmailVerified != nil && !*body.EmailVerified {
 		failure(w, 400, "请选择完成邮箱验证")
@@ -327,11 +336,12 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	var currentEmail string
 	var banned bool
 	var permission int
 	var currentScore int64
 	var currentCharLimit sql.NullInt64
-	err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT banned,permission,score,character_limit FROM users WHERE id=? FOR UPDATE"), id).Scan(&banned, &permission, &currentScore, &currentCharLimit)
+	err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT email,banned,permission,score,character_limit FROM users WHERE id=? FOR UPDATE"), id).Scan(&currentEmail, &banned, &permission, &currentScore, &currentCharLimit)
 	if errors.Is(err, sql.ErrNoRows) {
 		failure(w, 404, "用户不存在")
 		return
@@ -377,9 +387,21 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 	}
 	scoreSame := body.Score == nil || *body.Score == currentScore
 	limitSame := nextCharLimit == currentCharLimit
-	if nextBanned == banned && nextPermission == permission && (body.EmailVerified == nil || verified) && scoreSame && body.NewPassword == nil && limitSame {
+	emailSame := body.NewEmail == nil || *body.NewEmail == currentEmail
+	if nextBanned == banned && nextPermission == permission && (body.EmailVerified == nil || verified) && scoreSame && body.NewPassword == nil && limitSame && emailSame {
 		w.WriteHeader(204)
 		return
+	}
+	if !emailSame {
+		var occupied int
+		if err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*) FROM users WHERE email_key=? AND id<>?"), strings.ToLower(*body.NewEmail), id).Scan(&occupied); err != nil {
+			failure(w, 503, "管理操作暂不可用")
+			return
+		}
+		if occupied > 0 {
+			failure(w, 409, "此邮箱已被其他账号使用")
+			return
+		}
 	}
 	var charLimitParam any
 	var notifications []notificationDelivery
@@ -387,10 +409,17 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 		charLimitParam = nextCharLimit.Int64
 	}
 	_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE users SET banned=?,permission=?,character_limit=? WHERE id=?"), nextBanned, nextPermission, charLimitParam, id)
+	if err == nil && !emailSame {
+		_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE users SET email=?,email_key=? WHERE id=?"), *body.NewEmail, strings.ToLower(*body.NewEmail), id)
+		if uniqueViolation(err) {
+			failure(w, 409, "此邮箱已被其他账号使用")
+			return
+		}
+	}
 	if err == nil && body.NewPassword != nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE users SET password_hash=?,password_method='ARGON2ID',password_salt='' WHERE id=?"), updatedHash, id)
 	}
-	if err == nil && (nextBanned != banned || nextPermission != permission || body.NewPassword != nil) {
+	if err == nil && (nextBanned != banned || nextPermission != permission || body.NewPassword != nil || !emailSame) {
 		err = a.revokeAccountCredentials(r.Context(), tx, id)
 	}
 	if err == nil && body.EmailVerified != nil && !verified {
@@ -466,6 +495,12 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && body.NewPassword != nil {
 		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "user.reset_password", "user", strconv.FormatInt(id, 10), store.AdminChange{Field: "password", Before: "", After: "已由管理员重置"})
+	}
+	if err == nil && !emailSame {
+		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "user.change_email", "user", strconv.FormatInt(id, 10), store.AdminChange{Field: "email", Before: currentEmail, After: *body.NewEmail})
+		if err == nil {
+			err = a.addNotification(r.Context(), tx, &notifications, id, "user.change_email", "绑定邮箱已更改", fmt.Sprintf("管理员已将你的绑定邮箱由 %s 更改为 %s。", currentEmail, *body.NewEmail), "/user/account/profile")
+		}
 	}
 	if err == nil {
 		err = tx.Commit()

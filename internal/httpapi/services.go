@@ -267,7 +267,7 @@ func (a *Server) testServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	purpose := "test"
-	if body.Purpose == "verify" || body.Purpose == "reset" {
+	if body.Purpose == "verify" || body.Purpose == "reset" || body.Purpose == "change-email" {
 		purpose = "preview-" + body.Purpose
 	} else if body.Purpose != "" && body.Purpose != "test" {
 		failure(w, 400, "邮件用途无效")

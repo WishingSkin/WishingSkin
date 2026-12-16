@@ -1,6 +1,6 @@
 # 生产自部署手册
 
-当前版本使用数据库 schema 29。部署前请先为数据库、材质目录、插件目录、备份目录以及 32 字节设置密钥规划好持久化存储。全部环境变量与命令行参数见[配置与 CLI 参考](configuration.md)。
+当前版本使用数据库 schema 30。部署前请先为数据库、材质目录、插件目录、备份目录以及 32 字节设置密钥规划好持久化存储。全部环境变量与命令行参数见[配置与 CLI 参考](configuration.md)。
 
 ## 部署前的网络与存储边界
 
@@ -37,7 +37,7 @@ docker compose --env-file .env -f deploy/compose.postgres.yaml up -d postgres
 > [!TIP]
 > 若选用 MySQL，将编排文件换为 `deploy/compose.mysql.yaml`，设置 `MYSQL_PASSWORD`、独立的 `MYSQL_ROOT_PASSWORD` 以及主机名为 `mysql` 的 DSN。两份编排均已固定数据库镜像摘要；升级数据库镜像前请先完成完整备份。
 
-2. 服务默认监听宿主机的 `127.0.0.1:8090`，并持久化 `textures`、`backups` 与数据库命名卷。日常维护请勿运行 `docker compose down -v`，否则会清空数据卷。
+2. 服务默认监听宿主机的 `127.0.0.1:8090`，并持久化 `textures`、`backups` 与数据库命名卷。后台定时备份可直接填容器内 `/data/backups`；若改用宿主机目录绑定挂载，须在宿主机 `chown -R 65532:65532`（详见[备份与恢复](backup-restore.md#配置备份路径docker-与-linux)）。日常维护请勿运行 `docker compose down -v`，否则会清空数据卷。
 3. **初始化首个管理员**（仅全新空站执行）：
 
 ```bash
@@ -86,7 +86,7 @@ go build -trimpath -o bin/wishingskin.exe ./cmd/wishingskin
 
 部署步骤：
 
-1. 提前创建空的 PostgreSQL 或 MySQL 数据库（运行账号需具备 DDL 权限）以及独立的材质目录。
+1. 提前创建空的 PostgreSQL 或 MySQL 数据库（运行账号需具备 DDL 权限）、独立的材质目录以及计划用于自动备份的独立目录（Linux 下确保运行用户具备读写权限，使用 `systemd` `ProtectSystem=strict` 时加入 `ReadWritePaths=`，详见[备份与恢复](backup-restore.md#配置备份路径docker-与-linux)）。
 2. 通过 systemd、Docker 或服务管理器注入 `WS_DATABASE_DRIVER`、`WS_DATABASE_DSN`、`WS_PUBLIC_URL` 和 `WS_TEXTURE_DIR`（程序不会自动加载 `.env`）。
 3. 首次运行 `serve` 或 `migrate` 会自动执行 schema 迁移。新站先在终端运行 `./wishingskin create-admin`，再启动 `./wishingskin serve`（源码构建产物位于 `bin/wishingskin`，Windows 对应为 `.\wishingskin.exe` 或 `.\bin\wishingskin.exe`）；若从 BS 迁入，请改按[迁移手册](migration-runbook.md)执行。
 
@@ -148,5 +148,5 @@ Invoke-WebRequest https://skin.example.com/readyz
 
 ## 日常维护
 
-- 在后台“存储与备份”可按指定时区每日定时备份（目标目录须已存在且独立于材质目录）。保留份数和自动清理规则见[备份与恢复](backup-restore.md)。
+- 在后台“存储与备份”可按指定时区每日定时备份（目标目录须已存在、可写且独立于材质目录）；Docker（UID/GID `65532`）及 Linux/`systemd` 备份目录赋权与常见报错排查见[备份与恢复](backup-restore.md#配置备份路径docker-与-linux)。
 - 手动 CLI 备份、隔离恢复和版本升级必须先停写，操作步骤见[备份与恢复](backup-restore.md)与[升级、回退与恢复手册](upgrade-runbook.md)。

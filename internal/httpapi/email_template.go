@@ -74,7 +74,7 @@ func (a *Server) updateMailTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if value.Validate() != nil {
-		failure(w, 400, "邮件样式无效，请检查文案长度、颜色和 Logo 地址")
+		failure(w, 400, "邮件样式无效，请检查文案长度、颜色和图片地址")
 		return
 	}
 	tx, ok := a.beginAdminWrite(w, r, u)
@@ -107,7 +107,7 @@ func (a *Server) previewMailTemplate(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.Purpose != "verify" && body.Purpose != "reset" && body.Purpose != "test" {
+	if body.Purpose != "verify" && body.Purpose != "reset" && body.Purpose != "change-email" && body.Purpose != "test" {
 		failure(w, 400, "邮件用途无效")
 		return
 	}
@@ -117,7 +117,7 @@ func (a *Server) previewMailTemplate(w http.ResponseWriter, r *http.Request) {
 	}
 	content, err := body.Template.Render(purpose, "")
 	if err != nil {
-		failure(w, 400, "邮件样式无效，请检查文案长度、颜色和 Logo 地址")
+		failure(w, 400, "邮件样式无效，请检查文案长度、颜色和图片地址")
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

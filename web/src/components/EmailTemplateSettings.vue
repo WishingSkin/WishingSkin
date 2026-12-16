@@ -5,9 +5,10 @@ import { feedbackRef } from '../feedback'
 import { computed, onMounted, ref, watch } from 'vue'
 import { t } from '../i18n'
 import { useUnsavedGuard } from '../unsavedGuard'
-type Purpose = 'verify' | 'reset' | 'test'
+type Purpose = 'verify' | 'reset' | 'change-email' | 'test'
+type CopyKey = 'verify' | 'reset' | 'changeEmail' | 'test'
 interface MailCopy { subject: string; title: string; body: string; button: string }
-interface MailTemplate { brandName: string; logoUrl: string; accentColor: string; backgroundColor: string; footer: string; verify: MailCopy; reset: MailCopy; test: MailCopy }
+interface MailTemplate { brandName: string; logoUrl: string; bannerUrl: string; accentColor: string; backgroundColor: string; footer: string; verify: MailCopy; reset: MailCopy; changeEmail: MailCopy; test: MailCopy }
 const props = defineProps<{ csrfToken: string; recipient: string; smtpEnabled: boolean }>()
 const emit = defineEmits<{ expired: [] }>()
 const draft = ref<MailTemplate | null>(null)
@@ -19,7 +20,9 @@ const message = feedbackRef('success')
 const preview = ref<{ subject: string; text: string; html: string } | null>(null)
 const dirty = computed(() => !!draft.value && saved.value !== '' && JSON.stringify(draft.value) !== saved.value)
 useUnsavedGuard(dirty, '/admin/settings/services')
-const titles: Record<Purpose, string> = { verify: '验证邮箱', reset: '找回密码', test: 'SMTP 测试' }
+const titles: Record<Purpose, string> = { verify: '验证邮箱', reset: '找回密码', 'change-email': '更换邮箱', test: 'SMTP 测试' }
+const copyKeys: Record<Purpose, CopyKey> = { verify: 'verify', reset: 'reset', 'change-email': 'changeEmail', test: 'test' }
+const currentCopy = computed(() => draft.value ? draft.value[copyKeys[purpose.value]] : null)
 async function request(path: string, method = 'GET', body?: unknown) {
   const response = await fetch(path, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.csrfToken }, body: body === undefined ? undefined : JSON.stringify(body) })
   if (response.status === 401) { emit('expired'); throw new Error('登录已过期，请重新登录。') }
@@ -70,18 +73,22 @@ onMounted(load)
         <div class="email-brand-fields">
           <label class="binding-field"><span>{{ t('邮件品牌名') }}</span><input v-model="draft.brandName" maxlength="64" required /></label>
           <label class="binding-field"><span>{{ t('邮件 Logo 地址') }}</span><input v-model="draft.logoUrl" type="url" maxlength="2048" placeholder="https://example.com/logo.png" /></label>
+          <label class="binding-field"><span>{{ t('邮件顶部 Banner 地址') }}</span><input v-model="draft.bannerUrl" type="url" maxlength="2048" placeholder="https://example.com/banner.png" /></label>
           <label class="binding-field"><span>{{ t('邮件主题色') }}</span><input v-model="draft.accentColor" type="color" /></label>
           <label class="binding-field"><span>{{ t('邮件背景色') }}</span><input v-model="draft.backgroundColor" type="color" /></label>
         </div>
+        <p class="password-rule">{{ t('Logo 将显示在品牌名前方；顶部 Banner 建议使用 HTTPS 宽幅图片（如 1120×320），留空则不显示。') }}</p>
         <label class="binding-field"><span>{{ t('邮件页脚') }}</span><textarea v-model="draft.footer" rows="2" maxlength="500"></textarea></label>
         <div class="settings-tabs" role="group" :aria-label="t('邮件用途')">
-          <button v-for="kind in (['verify', 'reset', 'test'] as const)" :key="kind" class="secondary-button" :class="{ active: purpose === kind }" type="button" :aria-pressed="purpose === kind" @click="purpose = kind">{{ t(titles[kind]) }}</button>
+          <button v-for="kind in (['verify', 'reset', 'change-email', 'test'] as const)" :key="kind" class="secondary-button" :class="{ active: purpose === kind }" type="button" :aria-pressed="purpose === kind" @click="purpose = kind">{{ t(titles[kind]) }}</button>
         </div>
-        <label class="binding-field"><span>{{ t('邮件主题') }}</span><input v-model="draft[purpose].subject" maxlength="160" required /></label>
-        <label class="binding-field"><span>{{ t('邮件标题') }}</span><input v-model="draft[purpose].title" maxlength="160" required /></label>
-        <label class="binding-field"><span>{{ t('邮件正文') }}</span><textarea v-model="draft[purpose].body" rows="5" maxlength="2000" required></textarea></label>
-        <label v-if="purpose !== 'test'" class="binding-field"><span>{{ t('按钮文字') }}</span><input v-model="draft[purpose].button" maxlength="80" required /></label>
-        <p class="password-rule">{{ t('预览验证与找回密码邮件的样式。') }}</p>
+        <template v-if="currentCopy">
+          <label class="binding-field"><span>{{ t('邮件主题') }}</span><input v-model="currentCopy.subject" maxlength="160" required /></label>
+          <label class="binding-field"><span>{{ t('邮件标题') }}</span><input v-model="currentCopy.title" maxlength="160" required /></label>
+          <label class="binding-field"><span>{{ t('邮件正文') }}</span><textarea v-model="currentCopy.body" rows="5" maxlength="2000" required></textarea></label>
+          <label v-if="purpose !== 'test'" class="binding-field"><span>{{ t('按钮文字') }}</span><input v-model="currentCopy.button" maxlength="80" required /></label>
+        </template>
+        <p class="password-rule">{{ t('预览验证、更换邮箱与找回密码邮件的样式。') }}</p>
         <p class="password-rule email-template-entry">{{ t('实际验证和找回邮件请从账号邮件入口发起。') }} <a href="/login?mode=mail">{{ t('打开实际账号邮件入口') }}<AppIcon name="arrow" /></a></p>
         <div class="settings-actions">
           <button class="primary-button" type="submit">{{ t('保存邮件样式') }}</button>

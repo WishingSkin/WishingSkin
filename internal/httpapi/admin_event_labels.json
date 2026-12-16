@@ -60,6 +60,10 @@
       "zh-CN": "重置用户密码",
       "en": "Reset user password"
     },
+    "user.change_email": {
+      "zh-CN": "更换用户绑定邮箱",
+      "en": "Change user email"
+    },
     "user.character_limit": {
       "zh-CN": "修改用户角色上限",
       "en": "Change user character limit"

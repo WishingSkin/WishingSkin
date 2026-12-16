@@ -29,7 +29,7 @@ onMounted(async () => {
     address.value = data.email || ''; oidcReady.value = true
   } catch { error.value = 'OIDC 注册已失效，请重新登录' }
 })
-const title = computed(() => ({ register: '创建账号', mail: '账号邮件', verify: '确认邮箱', reset: '设置新密码' })[props.mode])
+const title = computed(() => ({ register: '创建账号', mail: '账号邮件', verify: '确认邮箱', reset: '设置新密码', 'change-email': '确认更换邮箱' })[props.mode])
 const mailPurpose = computed({
   get: () => props.site.manualEmailVerification ? 'reset' : purpose.value,
   set: (value: 'verify' | 'reset') => { purpose.value = value },
@@ -45,14 +45,14 @@ async function submit() {
   busy.value = true
   const body = props.mode === 'register' ? { email: address.value.trim(), nickname: nickname.value.trim(), password: password.value, invitation: invitation.value.trim(), turnstileToken: challengeToken.value, oidc: oidcRegistration }
     : props.mode === 'mail' ? { email: address.value.trim(), purpose: mailPurpose.value }
-    : props.mode === 'verify' ? { token: props.token } : { token: props.token, newPassword: password.value }
-  const endpoint = props.mode === 'mail' ? 'email' : props.mode
+    : (props.mode === 'verify' || props.mode === 'change-email') ? { token: props.token } : { token: props.token, newPassword: password.value }
+  const endpoint = props.mode === 'mail' ? 'email' : props.mode === 'change-email' ? 'email-change/confirm' : props.mode
   try {
     const response = await fetch(`/api/auth/${endpoint}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
     if (!response.ok) { const data = await response.json().catch(() => ({})); error.value = data.error || '操作未完成，请重试。'; return }
-    if (props.mode === 'verify' || props.mode === 'reset') {
+    if (props.mode === 'verify' || props.mode === 'reset' || props.mode === 'change-email') {
       password.value = ''; confirmation.value = ''
-      emit('completed', props.mode === 'verify' ? '邮箱已验证，请登录。' : '密码已重设，所有网页会话与游戏令牌已撤销。请用新密码登录。')
+      emit('completed', props.mode === 'verify' ? '邮箱已验证，请登录。' : props.mode === 'change-email' ? '绑定邮箱已更换，请使用新邮箱重新登录。' : '密码已重设，所有网页会话与游戏令牌已撤销。请用新密码登录。')
     } else {
       message.value = props.mode === 'register' ? (props.site.manualEmailVerification ? '账号已创建，请等待管理员完成审核激活。' : '账号已创建，验证邮件已发出，请查收并完成验证后登录。') : '若该邮箱已注册，相关邮件将很快送达，请留意收件箱。'
       if (props.mode === 'register') { password.value = ''; confirmation.value = '' }
@@ -64,7 +64,7 @@ async function submit() {
 
 <template>
   <section class="login-panel access-panel" aria-labelledby="access-title">
-    <div class="login-heading"><h2 id="access-title">{{ t(title) }}</h2><p>{{ mode === 'register' ? t(site.manualEmailVerification ? '提交注册后，需等待管理员审核并激活账号。' : '完成邮箱验证后，即可使用工作台和游戏登录。') : mode === 'verify' ? t('点击下方按钮完成邮箱验证。') : mode === 'reset' ? t('重置密码后，网页与游戏启动器均需重新登录。') : t('选择邮件类型并输入你的注册邮箱。') }}</p></div>
+    <div class="login-heading"><h2 id="access-title">{{ t(title) }}</h2><p>{{ mode === 'register' ? t(site.manualEmailVerification ? '提交注册后，需等待管理员审核并激活账号。' : '完成邮箱验证后，即可使用工作台和游戏登录。') : mode === 'verify' ? t('点击下方按钮完成邮箱验证。') : mode === 'change-email' ? t('点击下方按钮确认将账号绑定邮箱更换为新地址，完成后需重新登录。') : mode === 'reset' ? t('重置密码后，网页与游戏启动器均需重新登录。') : t('选择邮件类型并输入你的注册邮箱。') }}</p></div>
     <p v-if="mode === 'register' && site.registration === 'closed'" class="notice" role="status">{{ t('注册当前已关闭') }}</p>
     <form v-else class="access-form" @submit.prevent="submit">
       <fieldset :disabled="busy">
@@ -91,7 +91,7 @@ async function submit() {
       <p v-if="mode === 'mail' && !site.mailEnabled" class="notice">{{ t('邮件服务尚未配置，请联系管理员') }}</p>
 
 
-      <button class="primary-button login-button" type="submit" :disabled="busy || !oidcReady || (mode === 'register' && (!challengeToken || (!site.mailEnabled && !site.manualEmailVerification))) || (mode === 'mail' && !site.mailEnabled)">{{ busy ? t('正在处理…') : mode === 'register' ? t(site.manualEmailVerification ? '创建账号' : '创建账号并发送验证邮件') : mode === 'mail' ? t('发送邮件') : mode === 'verify' ? t('确认验证邮箱') : t('保存新密码') }}</button>
+      <button class="primary-button login-button" type="submit" :disabled="busy || !oidcReady || (mode === 'register' && (!challengeToken || (!site.mailEnabled && !site.manualEmailVerification))) || (mode === 'mail' && !site.mailEnabled)">{{ busy ? t('正在处理…') : mode === 'register' ? t(site.manualEmailVerification ? '创建账号' : '创建账号并发送验证邮件') : mode === 'mail' ? t('发送邮件') : mode === 'verify' ? t('确认验证邮箱') : mode === 'change-email' ? t('确认更换绑定邮箱') : t('保存新密码') }}</button>
     </form>
     <button class="secondary-button browse-library" type="button" :disabled="busy" @click="emit('back')">{{ t('返回') }}</button>
   </section>

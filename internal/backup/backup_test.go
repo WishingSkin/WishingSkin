@@ -104,6 +104,7 @@ func seed(t *testing.T, dialect string) (*store.Store, string) {
 	exec("INSERT INTO game_tokens(token_hash,client_token,user_id,profile_uuid,expires_at) VALUES(?,?,?,?,?)", strings.Repeat("2", 64), "old-client", uid, uuid, 2000000000)
 	exec("INSERT INTO ygg_join_sessions(token_hash,server_id,profile_uuid,client_ip,expires_at) VALUES(?,?,?,?,?)", strings.Repeat("2", 64), "old-server", uuid, "127.0.0.1", 2000000000)
 	exec("INSERT INTO account_tokens(user_id,purpose,token_hash,expires_at) VALUES(?,?,?,?)", uid, "verify", strings.Repeat("3", 64), 2000000000)
+	exec("INSERT INTO email_change_requests(user_id,new_email,new_email_key,token_hash,expires_at) VALUES(?,?,?,?,?)", uid, "NewEmail@Example.test", "newemail@example.test", strings.Repeat("6", 64), 2000000000)
 	exec("INSERT INTO invitation_codes(code_hash,expires_at,remaining_uses) VALUES(?,?,?)", strings.Repeat("4", 64), 2000000000, 5)
 	exec("INSERT INTO point_codes(code_hash,encrypted_code,points,max_uses,remaining_uses,created_at) VALUES(?,'synthetic-sealed-point-code',20,2,1,1700000000)", strings.Repeat("5", 64))
 	exec("INSERT INTO point_code_redemptions(code_hash,user_id,redeemed_at) VALUES(?,?,1700000000)", strings.Repeat("5", 64), uid)

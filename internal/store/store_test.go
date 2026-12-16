@@ -42,8 +42,8 @@ func TestEmbeddedSchemasAgree(t *testing.T) {
 }
 
 func TestSchema29PointCodeDDL(t *testing.T) {
-	if CurrentSchemaVersion != 29 {
-		t.Fatalf("schema version = %d, want 29", CurrentSchemaVersion)
+	if CurrentSchemaVersion < 29 {
+		t.Fatalf("schema version = %d, want >= 29", CurrentSchemaVersion)
 	}
 	for _, dialect := range []string{"mysql", "postgres"} {
 		source, err := migrationFiles.ReadFile("migrations/029_p2_scopes_and_point_codes." + dialect + ".sql")
@@ -51,6 +51,23 @@ func TestSchema29PointCodeDDL(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, fragment := range []string{"allowed_scopes VARCHAR(512) NOT NULL DEFAULT ''", "PRIMARY KEY (code_hash, user_id)", "ON DELETE CASCADE", "point_codes_created_idx"} {
+			if !strings.Contains(string(source), fragment) {
+				t.Errorf("%s is missing %q", dialect, fragment)
+			}
+		}
+	}
+}
+
+func TestSchema30EmailChangeDDL(t *testing.T) {
+	if CurrentSchemaVersion != 30 {
+		t.Fatalf("schema version = %d, want 30", CurrentSchemaVersion)
+	}
+	for _, dialect := range []string{"mysql", "postgres"} {
+		source, err := migrationFiles.ReadFile("migrations/030_email_change_requests." + dialect + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []string{"CREATE TABLE IF NOT EXISTS email_change_requests", "new_email_key VARCHAR(254)", "token_hash CHAR(64)", "email_change_requests_expiry_idx", "ON DELETE CASCADE"} {
 			if !strings.Contains(string(source), fragment) {
 				t.Errorf("%s is missing %q", dialect, fragment)
 			}
@@ -76,6 +93,7 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 	likesIndex := regexp.MustCompile(`, INDEX texture_likes_record_created_idx \(record_id, created_at\)|CREATE INDEX IF NOT EXISTS texture_likes_record_created_idx ON texture_likes\(record_id, created_at\);`)
 	newIndexes := regexp.MustCompile(`, INDEX (user_notifications_user_(created|unread)_idx|minecraft_flow_expiry)\([^)]*\)|CREATE INDEX IF NOT EXISTS (user_notifications_user_(created|unread)_idx|minecraft_flow_expiry) ON (user_notifications|minecraft_flows)\([^)]*\);`)
 	pointCodeIndex := regexp.MustCompile(`, INDEX point_codes_created_idx\(created_at, code_hash\)|CREATE INDEX IF NOT EXISTS point_codes_created_idx ON point_codes\(created_at, code_hash\);`)
+	emailChangeIndex := regexp.MustCompile(`, INDEX email_change_requests_expiry_idx\(expires_at\)|CREATE INDEX IF NOT EXISTS email_change_requests_expiry_idx ON email_change_requests\(expires_at\);`)
 	normalize := func(source string) string {
 		// Compare DDL here; dialect-specific backfill/upsert behavior is tested against both databases.
 		source = strings.SplitN(migrationSQL(source), "INSERT INTO", 2)[0]
@@ -110,6 +128,9 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 			source = pointCodeIndex.ReplaceAllString(source, "")
 			source = strings.ReplaceAll(source, " CHARACTER SET ascii COLLATE ascii_bin", "")
 			source = strings.ReplaceAll(source, "ADD COLUMN IF NOT EXISTS", "ADD COLUMN")
+		}
+		if migration == "030_email_change_requests" {
+			source = emailChangeIndex.ReplaceAllString(source, "")
 		}
 		return strings.Join(strings.Fields(source), " ")
 	}
@@ -166,6 +187,9 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 	}
 	if migration == "029_p2_scopes_and_point_codes" {
 		tables = []string{"point_codes", "point_code_redemptions"}
+	}
+	if migration == "030_email_change_requests" {
+		tables = []string{"email_change_requests"}
 	}
 	if migration == "019_admin_event_changes" {
 		tables = []string{"admin_event_changes"}

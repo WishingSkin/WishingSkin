@@ -1,6 +1,6 @@
 # 备份与恢复
 
-WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 29），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
+WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 30），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
 
 ## 备份包含与排除的内容
 
@@ -15,16 +15,81 @@ WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL 
 
 ### 不保存在备份中的数据
 
-- **短期会话与凭据**：网页会话、游戏令牌、进服记录、邮件验证/找回链接、邀请码、活动积分码与兑换记录（`point_codes`、`point_code_redemptions`）、OIDC/OAuth2/正版验证短期流程状态（`minecraft_flows`）及待投递扩展事件均不备份，恢复后全部失效（用户重新登录或重新发放激活码即可，原库凭据不会被导出撤销）。
+- **短期会话与凭据**：网页会话、游戏令牌、进服记录、邮件验证/找回链接、更换绑定邮箱待确认申请（`email_change_requests`）、邀请码、活动积分码与兑换记录（`point_codes`、`point_code_redemptions`）、OIDC/OAuth2/正版验证短期流程状态（`minecraft_flows`）及待投递扩展事件均不备份，恢复后全部失效（用户重新登录、重新发起改绑或重新发放激活码即可，原库凭据不会被导出撤销）。
 - **环境配置与设置密钥**：`WS_PUBLIC_URL`、数据库连接和代理配置来自环境变量，需另行记录。**32 字节设置密钥**（默认位于 `<WS_TEXTURE_DIR>/.settings.key`，或由 `WS_SETTINGS_KEY_FILE` 指定）**不会进入业务备份，必须单独安全备份并严格控制访问权限**。
 - **迁移状态约束**：存在 `pending` 迁移任务时会阻止备份；`partial` 状态原样保留。
 
 > [!CAUTION]
 > 备份内含签名私钥和业务密文，且备份格式本身不加密，请存放在受控目录中（Linux / macOS 建议设置目录权限 `0700`、密钥文件 `0600`；Windows 的 `0600` 权限不能代替 NTFS ACL）。恢复完成后、启动服务前，须将原 32 字节设置密钥放回目标配置路径（若使用默认路径，请等 `restore` 创建完材质目录后再放入）。缺少或放错密钥会导致程序拒绝启动或 `/readyz` 返回 503，丢失密钥意味着已加密的服务凭据无法解密。
 
-## Docker Compose 持久化说明
+## 配置备份路径（Docker 与 Linux）
 
-PostgreSQL 与 MySQL 编排文件均把数据库、材质和 `/data/backups` 放在独立命名卷中。后台定时备份可直接写入 `/data/backups`；命名卷在容器重建时保留，但仍位于同一宿主机，请按灾备要求定期复制到异地或离线介质，且不要执行 `docker compose down -v`。
+后台「站点设置 → 存储与备份 → 独立备份目录」要求填入满足以下校验规则的路径（源码见 `independentBackupDirectory`）：
+
+1. **必须是绝对路径**：例如 `/data/backups` 或 `/var/backups/wishingskin`，不接受相对路径。
+2. **目录须提前存在且可写**：程序校验时会检查目标目录是否已存在且运行用户拥有读写权限，不会自动替你创建顶级备份根目录。
+3. **与材质目录严格分离**：经符号链接解析（`EvalSymlinks`）后的真实路径不能与 `WS_TEXTURE_DIR` 相同，也不能互为父子目录（例如材质目录在 `/data/textures` 时，备份目录不能放在 `/data` 或 `/data/textures/backups`）。
+
+### Docker / Docker Compose 部署配置备份路径
+
+官方 `Dockerfile` 以非特权用户 **`USER 65532:65532`** 运行，并在镜像中预创建了 `/data/textures` 与 `/data/backups`（属主均为 `65532:65532`）。
+
+- **使用默认命名卷（最简单）**：`deploy/compose.postgres.yaml` 与 `deploy/compose.mysql.yaml` 已将独立命名卷 `backups` 挂载到容器内 `/data/backups`。启动后直接在后台「独立备份目录」填写 **`/data/backups`** 即可。
+- **使用宿主机绑定目录（Bind Mount，推荐用于异机同步/集中备份）**：如果你想把备份直接落盘到宿主机指定目录（如 `/srv/wishingskin/backups`），**必须提前在宿主机创建目录并把属主设为 `65532:65532`**，否则容器内进程无法写入：
+
+```bash
+# 1. 在宿主机创建独立于材质目录的备份目录并赋权给容器 UID/GID 65532
+sudo mkdir -p /srv/wishingskin/backups
+sudo chown -R 65532:65532 /srv/wishingskin/backups
+sudo chmod 0750 /srv/wishingskin/backups
+```
+
+然后在编排文件（如 `deploy/compose.postgres.yaml`）中将 `backups:/data/backups` 改为宿主机绑定挂载（SELinux 开启的系统请追加 `:Z` 标签，如 `/srv/wishingskin/backups:/data/backups:Z`）：
+
+```yaml
+    volumes:
+      - textures:/data/textures
+      - /srv/wishingskin/backups:/data/backups
+```
+
+修改编排后重建容器（`docker compose --env-file .env -f deploy/compose.postgres.yaml up -d app`），随后在后台「独立备份目录」**填写容器内挂载路径 `/data/backups`**（不要填写宿主机路径 `/srv/wishingskin/backups`）。
+
+> [!NOTE]
+> 命名卷与普通绑定目录仍位于同一宿主机；请按灾备要求定期将备份目录与 32 字节设置密钥（`.settings.key`）同步到异地或离线介质，切勿执行 `docker compose down -v`。
+
+### Linux 原生部署配置备份路径
+
+如果以二进制方式直接部署在 Linux 服务器（如运行在专用系统账号 `wishingskin` 下），请先准备一个与 `WS_TEXTURE_DIR` 完全分离的目录，并赋予运行用户完整读写权限：
+
+```bash
+# 假设材质目录 WS_TEXTURE_DIR=/var/lib/wishingskin/textures
+sudo mkdir -p /var/backups/wishingskin
+sudo chown -R wishingskin:wishingskin /var/backups/wishingskin
+sudo chmod 0750 /var/backups/wishingskin
+```
+
+然后登录管理后台，在「站点设置 → 存储与备份 → 独立备份目录」中填入 `/var/backups/wishingskin` 并保存。
+
+- **`systemd` 安全加固注意事项**：若 `wishingskin.service` 启用了 `ProtectSystem=strict` 或 `ProtectHome=yes` 等沙箱指令，必须同时把备份目录加入 `ReadWritePaths=`，否则保存或执行定时备份时会触发 `read-only file system` / `permission denied`：
+
+```ini
+[Service]
+User=wishingskin
+Group=wishingskin
+ProtectSystem=strict
+ReadWritePaths=/var/lib/wishingskin/textures /var/backups/wishingskin
+```
+
+修改 unit 后执行 `sudo systemctl daemon-reload && sudo systemctl restart wishingskin` 生效。
+
+### 常见路径报错排查
+
+| 现象或报错原因 | 排查与处理方式 |
+| --- | --- |
+| 保存运维设置提示目录无效 / 不存在 | 确认填写了绝对路径，且目录已在宿主机/容器内提前 `mkdir` 创建；Docker Bind Mount 须确认已在后台填写容器内路径 `/data/backups` 而非宿主机路径 |
+| 提示备份目录不能与材质目录重合或嵌套 | 确认备份路径与 `WS_TEXTURE_DIR`（含软链真实路径）相互独立，不要放在同一父目录包含关系下 |
+| Docker 备份任务失败（Permission denied） | 在宿主机对绑定目录执行 `sudo chown -R 65532:65532 <宿主机备份目录>`；若启用了 SELinux，挂载参数补充 `:Z` |
+| Linux `systemd` 环境备份失败（Read-only file system） | 检查 service 文件的 `ReadWritePaths=` 是否包含该备份目录及所属服务用户是否有 `0750`/`0700` 权限 |
 
 ## 动态插件备份边界
 

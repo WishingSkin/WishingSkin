@@ -79,4 +79,4 @@ export interface SiteAccess {
   yggNonEmailLogin?: boolean
 }
 
-export type AccessMode = 'register' | 'mail' | 'verify' | 'reset'
+export type AccessMode = 'register' | 'mail' | 'verify' | 'reset' | 'change-email'

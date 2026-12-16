@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 新增自助更换绑定邮箱流程（Schema 30：`email_change_requests` 表）：登录用户可在「账号 → 个人资料与安全」验证当前密码后向新邮箱发送 30 分钟一次性确认链接（遵循注册邮箱域名策略，可随时取消待确认申请），确认后更新邮箱为已验证状态、撤销全部网页会话与游戏令牌，并写入个人通知（按凭据策略从业务备份排除）。
+- 管理后台「用户管理 → 管理账号」弹窗支持管理员直接修改用户绑定邮箱，校验唯一性并同步撤销所有网页会话与游戏令牌，记录 `user.change_email` 审计事件与个人通知。
+- 邮件样式新增顶部宽幅 Banner 图片（`bannerUrl`）、Logo 置于品牌名前方的页头排版，以及 `更换邮箱`（`changeEmail` / `change-email`）模板文案配置与实时样例预览。
+- 补充 Docker（`USER 65532:65532` 命名卷与宿主机 Bind Mount 赋权）及 Linux / `systemd`（`ProtectSystem=strict` 与 `ReadWritePaths=`）下独立备份路径配置与报错排查文档，并在「运维与存储」表单补充路径提示。
+
+### 伴随插件更新（[WishingSkin/plugins](https://github.com/WishingSkin/plugins)）
+
+- `wishingskin.ai-skin`：新增用户自带 API Key（BYOK，含开关策略、免扣积分/每日上限选项、仅内存密钥与公网 HTTPS 强 SSRF 防护、工作台预设与 `/byok/test` 连通性测试），并扩展 OpenAI Chat / Responses / Images、Anthropic Messages 与 Google Gemini / Imagen 多协议及同步 JSON / SSE 流式 / NDJSON / Base64 / URL / 原始二进制 / 异步轮询响应适配。
+
 ## [0.3.0] - 2026-11-27
 
 ### 新增

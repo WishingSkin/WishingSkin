@@ -30,6 +30,10 @@ func (a *Server) registerAccountAccess() {
 	a.mux.HandleFunc("POST /api/auth/email", a.requestAccountMail)
 	a.mux.HandleFunc("POST /api/auth/verify", a.verifyEmail)
 	a.mux.HandleFunc("POST /api/auth/reset", a.resetPassword)
+	a.mux.HandleFunc("GET /api/account/email-change", a.accountEmailChange)
+	a.mux.HandleFunc("POST /api/account/email-change", a.requestEmailChange)
+	a.mux.HandleFunc("DELETE /api/account/email-change", a.cancelEmailChange)
+	a.mux.HandleFunc("POST /api/auth/email-change/confirm", a.confirmEmailChange)
 	a.mux.HandleFunc("PATCH /api/admin/registration", a.setRegistration)
 	a.mux.HandleFunc("POST /api/admin/invitations", a.createInvitation)
 }
@@ -826,7 +830,7 @@ func (a *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Server) revokeAccountCredentials(ctx context.Context, tx *sql.Tx, id int64) error {
-	for _, table := range []string{"web_sessions", "game_tokens", "account_tokens", "oauth_codes", "oauth_tokens", "oauth_refresh_tokens"} {
+	for _, table := range []string{"web_sessions", "game_tokens", "account_tokens", "email_change_requests", "oauth_codes", "oauth_tokens", "oauth_refresh_tokens"} {
 		if _, err := tx.ExecContext(ctx, a.s.Bind("DELETE FROM "+table+" WHERE user_id=?"), id); err != nil {
 			return err
 		}
