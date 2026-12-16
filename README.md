@@ -48,14 +48,14 @@ WishingSkin 通过 Plugin Runtime v2 支持动态可执行插件，自 `v0.3.0` 
 
 | 插件标识 | 名称 | 当前版本 | 功能简介 |
 | --- | --- | --- | --- |
-| `wishingskin.moderation` | 合规校验与内容审核 | `0.1.0` | 敏感词、RE2 正则、空白/纯色图检测与外部审核 Webhook |
+| `wishingskin.moderation` | 合规校验与内容审核 | `0.1.1` | 敏感词、RE2 正则、空白/纯色图检测与外部审核 Webhook |
 | `wishingskin.skin-overlays` | 皮肤装扮叠层 | `0.1.0` | 在现有皮肤上叠加透明装饰层，一键预览、合成与穿戴 |
-| `wishingskin.skin-editor` | 在线皮肤编辑器 | `0.1.0` | 带 UV 分区标注、64×32 披风画布、框选 AI 局部重绘、聚类提色与动作预览工作台 |
+| `wishingskin.skin-editor` | 在线皮肤编辑器 | `0.2.0` | 带 UV 分区标注、64×32 披风画布、框选 AI 局部重绘、聚类提色与动作预览工作台 |
 | `wishingskin.skin-tools` | 皮肤格式与调色工具 | `0.1.0` | 64×32 升级、Steve/Alex 手臂转换、HSL 调色与杂点清理 |
-| `wishingskin.render-card` | 角色渲染与玩家名片 | `0.1.0` | 角色头像、全身渲染图、SVG 名片与透明背景角色海报导出 |
-| `wishingskin.server-sync` | 社群与游戏服务器联动 | `0.1.0` | 推送站内事件至 Discord / KOOK / 通用 Webhook 并提供查询接口 |
+| `wishingskin.render-card` | 角色渲染与玩家名片 | `0.2.0` | 角色头像、全身渲染图、SVG 名片与透明背景角色海报导出 |
+| `wishingskin.server-sync` | 社群与游戏服务器联动 | `0.1.1` | 推送站内事件至 Discord / KOOK / 通用 Webhook 并提供查询接口 |
 | `wishingskin.cape-studio` | 披风与鞘翅工坊 | `0.1.0` | 原版旗帜 `/give` 转披风、渐变 Bayer 抖动与像素徽章披风/鞘翅制作 |
-| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.1` | 多协议 LLM/图像与 BYOK 模型列表拉取、皮肤与披风/鞘翅生成、多草案择一投影 |
+| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.2` | 多协议 LLM/图像与 BYOK 模型列表拉取、皮肤与披风/鞘翅生成、多草案择一投影 |
 
 ## 快速开始
 
