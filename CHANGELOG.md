@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-16
+
+### 修复
+
+- 修复 PostgreSQL 环境下使用 Passkey 无密码登录及 2FA 验证时，因 `LEFT JOIN account_states ... FOR UPDATE` 触发数据库报错导致返回 HTTP 503 的问题（改为锁定 `user_passkeys` 与 `users` 行后独立读取 `account_states`）。
+- 修复 `GET /api/site` 合并设置查询时误用 `"theme_font"` 键名而非 `store.ThemeFontSetting`（`"theme_custom_font"`），导致前端无法读取已导入自定义字体元数据的问题。
+- 修复双库集成测试中 `TestEmailChangeWorkflowBothDatabases` 漏传注册模式与 `TestSchema29ResumesBothDatabases` 硬编码旧版本号的校验问题，并同步 `README.md` 官方插件版本表。
+
+### 兼容性
+
+- 数据库维持 Schema 31，无新增表结构迁移，可从 `v0.4.0` 原地平滑升级（同样兼容从更早版本直接按升级手册正向迁移）。
+
 ## [0.4.0] - 2026-12-16
 
 ### 新增
