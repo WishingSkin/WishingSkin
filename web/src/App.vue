@@ -37,6 +37,10 @@ import Administration from './components/Administration.vue'
 import SettingsWorkspace from './components/SettingsWorkspace.vue'
 import ProfileSettings from './components/ProfileSettings.vue'
 import EmailChangeSettings from './components/EmailChangeSettings.vue'
+import SecuritySettings from './components/SecuritySettings.vue'
+import DeviceSessions from './components/DeviceSessions.vue'
+import SecurityOnboardingBanner from './components/SecurityOnboardingBanner.vue'
+import { isPasskeySupported, startPasskeyAuthentication } from './webauthn'
 import ReportsView from './components/ReportsView.vue'
 import PointsPanel from './components/PointsPanel.vue'
 import IntegrationPanel from './components/IntegrationPanel.vue'
@@ -52,7 +56,7 @@ import { applyThemeFont } from './themeFonts'
 import { formatBytes, quotaPercent } from './formatBytes'
 import { confirmLeave, dirtyModalConfirm, hasUnsavedChanges, shouldConfirmLeave, useUnsavedGuard } from './unsavedGuard'
 
-interface User { id: number; email: string; nickname: string; isAdmin: boolean; emailVerified: boolean; legacyAccount: boolean }
+interface User { id: number; email: string; nickname: string; isAdmin: boolean; emailVerified: boolean; legacyAccount: boolean; securityOnboardingNeeded?: boolean }
 interface Session { user: User; csrfToken: string }
 interface Character { id: number; uuid: string; name: string; skinHash: string; capeHash: string; model: string }
 
@@ -66,6 +70,10 @@ const totpCode = ref('')
 const totpRequired = ref(false)
 const oidcTOTP = ref(window.location.pathname === '/login' && new URLSearchParams(window.location.search).get('totp') === '1')
 const oidcConfirmation = ref(false)
+const passkeySupported = isPasskeySupported()
+const passkeyLoginBusy = ref(false)
+const twoFactorChallenge = ref<{ challengeToken: string; preferred: 'totp' | 'passkey'; activeMethod: 'totp' | 'passkey'; methods: ('totp' | 'passkey')[]; oidc: boolean } | null>(null)
+const securityRefreshKey = ref(0)
 const loginBusy = ref(false)
 const loginError = feedbackRef('error')
 const loginMessage = feedbackRef('success')
@@ -326,8 +334,11 @@ function setRouteView(path: string, search = '') {
     if (!oidcTOTP.value) {
       totpCode.value = ''
       totpRequired.value = false
+      twoFactorChallenge.value = null
       captchaRequired.value = false
       loginChallengeToken.value = ''
+    } else {
+      void loadPendingOIDC2FA()
     }
     const mode = params.get('mode')
     accessMode.value = mode === 'register' || mode === 'mail' ? mode : null
@@ -586,6 +597,8 @@ function clearSession() {
   totpCode.value = ''
   totpRequired.value = false
   oidcTOTP.value = false
+  twoFactorChallenge.value = null
+  passkeyLoginBusy.value = false
   captchaRequired.value = false
   loginChallengeToken.value = ''
   user.value = null
@@ -987,19 +1000,154 @@ async function sendVerificationMail() {
   finally { if (version === sessionVersion) verificationBusy.value = false }
 }
 
+function clearLoginChallengeState() {
+  totpCode.value = ''
+  totpRequired.value = false
+  oidcTOTP.value = false
+  twoFactorChallenge.value = null
+  captchaRequired.value = false
+  emailVerificationRequired.value = false
+}
+
+async function loadPendingOIDC2FA() {
+  try {
+    const r = await api('/api/auth/2fa/pending')
+    if (!r.ok) return
+    const data = await r.json().catch(() => ({}))
+    if (!data.active) return
+    const methods = (Array.isArray(data.availableMethods) ? data.availableMethods : []).filter((m: unknown): m is 'totp' | 'passkey' => m === 'totp' || m === 'passkey')
+    const preferred: 'totp' | 'passkey' = data.preferredSecondFactor === 'passkey' && methods.includes('passkey') ? 'passkey' : (methods.includes('totp') ? 'totp' : 'passkey')
+    twoFactorChallenge.value = {
+      challengeToken: '',
+      preferred,
+      activeMethod: preferred,
+      methods: methods.length ? methods : ['totp'],
+      oidc: true,
+    }
+    totpRequired.value = methods.includes('totp')
+  } catch {
+    // Fall back to default OIDC TOTP input if pending query fails.
+  }
+}
+
+async function loginWithPasskey() {
+  if (loginBusy.value || passkeyLoginBusy.value || !passkeySupported) return
+  passkeyLoginBusy.value = true
+  loginError.value = ''
+  loginMessage.value = ''
+  try {
+    const optResp = await api('/api/auth/passkey/login/options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.value.trim() }),
+    })
+    const optData = await optResp.json().catch(() => ({}))
+    if (!optResp.ok) {
+      loginError.value = optData.error || '暂时无法发起 Passkey 登录'
+      return
+    }
+    const credential = await startPasskeyAuthentication(optData.publicKey)
+    const finResp = await api('/api/auth/passkey/login/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeToken: optData.challengeToken, credential }),
+    })
+    const finData = await finResp.json().catch(() => ({}))
+    if (!finResp.ok) {
+      emailVerificationRequired.value = !!finData.emailVerificationRequired
+      loginError.value = finData.error || 'Passkey 验证失败'
+      return
+    }
+    const result = finData as Session & { next?: string }
+    acceptSession(result)
+    if (result.next && safeNext(result.next)) navigate(result.next)
+    clearLoginChallengeState()
+    password.value = ''
+    await Promise.all([loadCharacters(), loadTextures(), loadWardrobe(), loadUserPlugins()])
+  } catch (e) {
+    loginError.value = (e as Error).message || 'Passkey 登录未完成'
+  } finally {
+    passkeyLoginBusy.value = false
+  }
+}
+
+async function verifyLoginPasskey2FA() {
+  if (loginBusy.value || passkeyLoginBusy.value || !passkeySupported) return
+  const chall = twoFactorChallenge.value
+  if (!chall && !oidcTOTP.value) return
+  passkeyLoginBusy.value = true
+  loginError.value = ''
+  try {
+    const optResp = await api('/api/auth/2fa/passkey/options', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeToken: chall?.oidc ? '' : (chall?.challengeToken || '') }),
+    })
+    const optData = await optResp.json().catch(() => ({}))
+    if (!optResp.ok) {
+      loginError.value = optData.error || '暂时无法发起 Passkey 验证'
+      return
+    }
+    const credential = await startPasskeyAuthentication(optData.publicKey)
+    const finResp = await api('/api/auth/2fa/passkey/finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ passkeyChallengeToken: optData.passkeyChallengeToken, credential }),
+    })
+    const finData = await finResp.json().catch(() => ({}))
+    if (!finResp.ok) {
+      loginError.value = finData.error || 'Passkey 双重验证未通过'
+      return
+    }
+    const result = finData as Session & { next?: string }
+    acceptSession(result)
+    if (result.next && safeNext(result.next)) navigate(result.next)
+    clearLoginChallengeState()
+    password.value = ''
+    await Promise.all([loadCharacters(), loadTextures(), loadWardrobe(), loadUserPlugins()])
+  } catch (e) {
+    loginError.value = (e as Error).message || 'Passkey 验证未完成'
+  } finally {
+    passkeyLoginBusy.value = false
+  }
+}
+
 async function login() {
   if (loginBusy.value) return
   loginBusy.value = true
   loginError.value = ''
   loginMessage.value = ''
   try {
-    const response = await api(oidcTOTP.value ? '/api/auth/totp' : '/api/auth/login', {
+    const chall = twoFactorChallenge.value
+    const endpoint = oidcTOTP.value
+      ? '/api/auth/totp'
+      : chall && !chall.oidc
+        ? '/api/auth/2fa/totp'
+        : '/api/auth/login'
+    const payload = oidcTOTP.value
+      ? { code: totpCode.value }
+      : chall && !chall.oidc
+        ? { challengeToken: chall.challengeToken, code: totpCode.value }
+        : { email: email.value.trim(), password: password.value, turnstileToken: loginChallengeToken.value, totpCode: totpCode.value }
+    const response = await api(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(oidcTOTP.value ? { code: totpCode.value } : { email: email.value.trim(), password: password.value, turnstileToken: loginChallengeToken.value, totpCode: totpCode.value }),
+      body: JSON.stringify(payload),
     })
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
+      if (data.twoFactorRequired && typeof data.challengeToken === 'string' && data.challengeToken) {
+        const methods = (Array.isArray(data.availableMethods) ? data.availableMethods : []).filter((m: unknown): m is 'totp' | 'passkey' => m === 'totp' || m === 'passkey')
+        const fallbackMethods: ('totp' | 'passkey')[] = methods.length ? methods : (data.totpRequired ? ['totp'] : data.passkeyRequired ? ['passkey'] : ['totp'])
+        const preferred: 'totp' | 'passkey' = data.preferredSecondFactor === 'passkey' && fallbackMethods.includes('passkey') ? 'passkey' : (fallbackMethods.includes('totp') ? 'totp' : 'passkey')
+        twoFactorChallenge.value = {
+          challengeToken: data.challengeToken,
+          preferred,
+          activeMethod: preferred,
+          methods: fallbackMethods,
+          oidc: false,
+        }
+      }
       if (Object.hasOwn(data, 'totpRequired')) totpRequired.value = !!data.totpRequired || oidcTOTP.value
       if (Object.hasOwn(data, 'captchaRequired')) captchaRequired.value = !!data.captchaRequired
       if (!captchaRequired.value) loginChallengeToken.value = ''
@@ -1012,9 +1160,7 @@ async function login() {
     const result = await response.json() as Session & { next?: string }
     acceptSession(result)
     if (result.next && safeNext(result.next)) navigate(result.next)
-    totpCode.value = ''; totpRequired.value = false; oidcTOTP.value = false
-    captchaRequired.value = false
-    emailVerificationRequired.value = false
+    clearLoginChallengeState()
     password.value = ''
     await Promise.all([loadCharacters(), loadTextures(), loadWardrobe(), loadUserPlugins()])
   } catch {
@@ -1105,6 +1251,7 @@ onMounted(() => {
   } catch { /* Use the system preference. */ }
   themePreference = preference === 'light' || preference === 'dark' ? preference : ''
   applyTheme(themePreference ? themePreference === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches)
+  if (oidcTOTP.value) void loadPendingOIDC2FA()
   void restoreSession()
   void loadSite()
 })
@@ -1164,19 +1311,33 @@ onBeforeUnmount(() => {
       <section class="login-panel" aria-labelledby="login-title">
         <div class="login-heading"><span class="section-symbol" aria-hidden="true"><InterfaceIcon name="login" /></span><h2 id="login-title">{{ t("登录工作台") }}</h2><p>{{ t("使用已有账号登录。") }}</p><button class="text-button" type="button" @click="navigate('/')">{{ t('返回主页') }}</button></div>
         <div v-if="sessionError" class="notice error" role="alert"><p>{{ t(sessionError) }}</p><button class="text-button" type="button" @click="restoreSession">{{ t("重新连接") }}</button></div>
-        <form @submit.prevent="login">
-          <template v-if="!oidcTOTP">
-          <label for="email">{{ t("邮箱") }}</label><input id="email" v-model="email" name="email" type="email" autocomplete="username" placeholder="you@example.com" required :disabled="loginBusy" />
-          <label for="password">{{ t("密码") }}</label><input id="password" v-model="password" name="password" type="password" autocomplete="current-password" :placeholder="t('输入你的密码')" required :disabled="loginBusy" />
+        <form v-if="twoFactorChallenge && twoFactorChallenge.activeMethod === 'passkey'" @submit.prevent="verifyLoginPasskey2FA">
+          <p class="password-rule">{{ t('此账号已开启登录双重验证 (2FA)，请使用绑定的 Passkey 完成验证。') }}</p>
+          <button class="primary-button login-button" type="submit" :disabled="passkeyLoginBusy || loginBusy">{{ passkeyLoginBusy ? t('正在验证 Passkey…') : t('使用 Passkey 完成 2FA 验证') }}<span aria-hidden="true"><InterfaceIcon name="arrow" /></span></button>
+          <div class="access-links">
+            <button v-if="twoFactorChallenge.methods.includes('totp')" class="text-button" type="button" @click="twoFactorChallenge.activeMethod = 'totp'; totpCode = ''">{{ t('改用 TOTP 验证码 / 恢复码') }}</button>
+            <button class="text-button" type="button" @click="clearLoginChallengeState(); navigate('/login', true)">{{ t('返回账号密码登录') }}</button>
+          </div>
+        </form>
+        <form v-else @submit.prevent="login">
+          <template v-if="!oidcTOTP && !twoFactorChallenge">
+          <label for="email">{{ t("邮箱") }}</label><input id="email" v-model="email" name="email" type="email" autocomplete="username" placeholder="you@example.com" required :disabled="loginBusy || passkeyLoginBusy" />
+          <label for="password">{{ t("密码") }}</label><input id="password" v-model="password" name="password" type="password" autocomplete="current-password" :placeholder="t('输入你的密码')" required :disabled="loginBusy || passkeyLoginBusy" />
           </template>
-          <label v-if="totpRequired || oidcTOTP" for="totp-code">{{ t("验证码或恢复码") }}</label><input v-if="totpRequired || oidcTOTP" id="totp-code" v-model="totpCode" autocomplete="one-time-code" maxlength="32" required :disabled="loginBusy" />
-          <TurnstileChallenge v-if="captchaRequired" ref="loginChallenge" :site-key="site.turnstileSiteKey" action="login" :dark="dark" @token="loginChallengeToken = $event" />
+          <p v-if="twoFactorChallenge || oidcTOTP" class="password-rule">{{ t('请输入验证器 6 位动态验证码或一次性恢复码完成登录。') }}</p>
+          <label v-if="totpRequired || oidcTOTP || twoFactorChallenge" for="totp-code">{{ t("验证码或恢复码") }}</label><input v-if="totpRequired || oidcTOTP || twoFactorChallenge" id="totp-code" v-model="totpCode" autocomplete="one-time-code" maxlength="32" required :disabled="loginBusy || passkeyLoginBusy" />
+          <TurnstileChallenge v-if="captchaRequired && !twoFactorChallenge" ref="loginChallenge" :site-key="site.turnstileSiteKey" action="login" :dark="dark" @token="loginChallengeToken = $event" />
 
 
           <button v-if="emailVerificationRequired && !site.manualEmailVerification" class="text-button" type="button" @click="navigate('/login?mode=mail')">{{ t('重新发送验证邮件') }}</button>
-          <button class="primary-button login-button" type="submit" :disabled="loginBusy || (captchaRequired && !loginChallengeToken)">{{ loginBusy ? t('正在登录…') : t('登录') }}<span aria-hidden="true"><InterfaceIcon name="arrow" /></span></button>
+          <button class="primary-button login-button" type="submit" :disabled="loginBusy || passkeyLoginBusy || (captchaRequired && !twoFactorChallenge && !loginChallengeToken)">{{ loginBusy ? t('正在登录…') : (twoFactorChallenge || oidcTOTP) ? t('验证并登录') : t('登录') }}<span aria-hidden="true"><InterfaceIcon name="arrow" /></span></button>
+          <div v-if="twoFactorChallenge || oidcTOTP" class="access-links">
+            <button v-if="twoFactorChallenge?.methods.includes('passkey') && passkeySupported" class="text-button" type="button" @click="twoFactorChallenge && (twoFactorChallenge.activeMethod = 'passkey')">{{ t('改用 Passkey 验证') }}</button>
+            <button class="text-button" type="button" @click="clearLoginChallengeState(); navigate('/login', true)">{{ t('返回账号密码登录') }}</button>
+          </div>
         </form>
-        <template v-if="!oidcTOTP"><OIDCSignIn v-for="provider in (site.oidcProviders || (site.oidc?.enabled ? [{ id: '', name: site.oidc.name }] : []))" :key="provider.id" :name="provider.name" :provider="provider.id" :next-path="pendingNext || '/user'" /></template>
+        <button v-if="passkeySupported && !oidcTOTP && !twoFactorChallenge" class="secondary-button browse-library" type="button" :disabled="loginBusy || passkeyLoginBusy" @click="loginWithPasskey">{{ passkeyLoginBusy ? t('正在验证 Passkey…') : t('使用 Passkey 无密码登录') }}</button>
+        <template v-if="!oidcTOTP && !twoFactorChallenge"><OIDCSignIn v-for="provider in (site.oidcProviders || (site.oidc?.enabled ? [{ id: '', name: site.oidc.name }] : []))" :key="provider.id" :name="provider.name" :provider="provider.id" :next-path="pendingNext || '/user'" /></template>
         <button class="secondary-button browse-library" type="button" @click="navigate('/library')">{{ t("浏览公开库") }}</button>
         <div class="access-links"><button v-if="site.registration !== 'closed'" class="text-button" type="button" @click="navigate('/login?mode=register')">{{ t('创建账号') }}</button><button class="text-button" type="button" @click="navigate('/login?mode=mail')">{{ t('验证邮箱 / 找回密码') }}</button></div>
         <div v-if="siteError" class="notice" role="alert">{{ t('暂时无法读取站点设置') }} <button class="text-button" type="button" @click="loadSite">{{ t('重试') }}</button></div>
@@ -1199,6 +1360,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <main class="workspace-content">
+        <SecurityOnboardingBanner v-if="user.securityOnboardingNeeded" :csrf-token="csrfToken" @dismissed="user.securityOnboardingNeeded = false" @go-security="navigate('/user/account/profile')" @expired="expireSession" />
         <UserToolsWorkspace v-if="page === 'tools'" :csrf-token="csrfToken" :plugins="userPlugins" :loading="userPluginsLoading" :error="userPluginsError" :selected-plugin-id="userToolView?.pluginId || ''" :selected-frontend-id="userToolView?.frontendId || ''" @navigate="navigate" @refresh="loadUserPlugins" @expired="expireSession" @mutated="onUserToolMutated" />
         <Administration v-if="page === 'administration' && user.isAdmin && adminView" :csrf-token="csrfToken" :user-id="String(user.id)" :active-tab="adminView.tab" :plugin-id="adminView.pluginId" @navigate="navigate" @expired="expireSession" @updated="siteUpdated" @user-updated="loadCharacters"><template #settings>
           <SettingsWorkspace :active-tab="adminView.settingsTab" @navigate="navigate" :site="site" :csrf-token="csrfToken" @updated="loadSite" @expired="expireSession">
@@ -1321,7 +1483,7 @@ onBeforeUnmount(() => {
             <div class="account-dashboard-grid"><article class="panel account-summary-card account-summary-primary"><div class="account-profile"><img class="user-avatar large" :src="'/api/avatars/' + user.id + '.png?v=' + avatarVersion" alt="" width="64" height="64" /><div><p class="eyebrow">{{ t('当前账号') }}</p><h2>{{ user.nickname || t('我的账号') }}</h2><p>{{ user.email }}</p></div></div><span class="account-status" :class="{ verified: user.emailVerified }">{{ user.emailVerified ? t('邮箱已验证') : t('邮箱待验证') }}</span></article><article class="panel account-summary-card"><h2>{{ t('角色') }}</h2><strong>{{ characters.length }} / {{ characterLimit }}</strong><p>{{ t('已创建角色') }}</p><button class="text-button" type="button" @click="navigate('/user')">{{ t('打开角色管理') }}<AppIcon name="arrow" /></button></article><article class="panel account-summary-card"><h2>{{ t('材质与衣柜') }}</h2><strong>{{ textures.length + wardrobe.length }}</strong><p>{{ t('材质与收藏总数') }}</p><button class="text-button" type="button" @click="navigate('/user/resources')">{{ t('打开我的材质') }}<AppIcon name="arrow" /></button></article></div>
             <div class="account-dashboard-columns"><section class="panel account-dashboard-section"><div class="panel-title"><h2>{{ t('快速操作') }}</h2><span>{{ t('常用入口') }}</span></div><div class="account-quick-actions"><button class="secondary-button" type="button" @click="navigate('/user/account/profile')">{{ t('修改个人资料') }}</button><button class="secondary-button" type="button" @click="navigate('/user/resources/upload')">{{ t('上传材质') }}</button><button class="secondary-button" type="button" @click="navigate('/user/wardrobe')">{{ t('打开我的衣柜') }}</button><button class="secondary-button" type="button" @click="navigate('/user/account/reports')">{{ t('查看我的举报') }}</button></div></section><section class="panel account-dashboard-section"><div class="panel-title"><h2>{{ t('账号状态') }}</h2><span>{{ site.name }}</span></div><dl class="account-fields"><div><dt>{{ t('昵称') }}</dt><dd>{{ user.nickname || t('未设置') }}</dd></div><div><dt>{{ t('登录邮箱') }}</dt><dd>{{ user.email }}</dd></div><div><dt>{{ t('账号类型') }}</dt><dd>{{ user.isAdmin ? t('管理员') : t('普通用户') }}</dd></div></dl></section></div>
           </section>
-          <section v-else-if="accountTab === 'profile'" class="account-panel panel" aria-labelledby="account-title"><div class="account-block account-overview"><div class="account-section-heading"><div><h2>{{ t('个人资料') }}</h2><p>{{ t('头像、昵称和站内身份信息。') }}</p></div></div><div class="account-profile"><img class="user-avatar large" :src="'/api/avatars/' + user.id + '.png?v=' + avatarVersion" alt="" width="64" height="64" /><div><h2 id="account-title">{{ user.nickname || t('我的账号') }}</h2><p>{{ t('已登录 {name}', { name: site.name }) }}</p></div></div><dl class="account-fields"><div><dt>{{ t("昵称") }}</dt><dd>{{ user.nickname || t('未设置') }}</dd></div><div><dt>{{ t("邮箱") }}</dt><dd>{{ user.email }}</dd></div><div><dt>{{ t('邮箱状态') }}</dt><dd>{{ user.emailVerified ? t('已验证') : t('未验证') }}</dd></div></dl></div><div class="account-block account-security"><div class="account-section-heading"><div><h2>{{ t('登录与安全') }}</h2><p>{{ t('更新个人资料、邮箱验证和密码。') }}</p></div></div><ProfileSettings :csrf-token="csrfToken" :characters="characters" @updated="profileUpdated" @expired="expireSession" /><ConnectorAccount :csrf-token="csrfToken" @expired="clearSession" /><OAuthAccount :csrf-token="csrfToken" @expired="clearSession" /><OIDCAccount :csrf-token="csrfToken" @expired="expireSession" /><MinecraftAccount :csrf-token="csrfToken" @expired="expireSession" /><TOTPSettings :csrf-token="csrfToken" @expired="expireSession" /><section v-if="!user.emailVerified && !site.manualEmailVerification" class="account-password"><h3>{{ t('验证邮箱') }}</h3><button class="secondary-button" type="button" :disabled="verificationBusy || !site.mailEnabled" @click="sendVerificationMail">{{ verificationBusy ? t('正在发送验证邮件…') : t('发送验证邮件') }}</button></section><EmailChangeSettings :csrf-token="csrfToken" :email="user.email" :mail-enabled="site.mailEnabled" :email-domains="site.emailDomains" @expired="expireSession" /><section class="account-password" aria-labelledby="password-title"><h3 id="password-title">{{ t("修改密码") }}</h3><p>{{ t("修改密码后，所有网页会话与游戏令牌都将失效，需要重新登录。") }}</p><form class="password-form" @submit.prevent="changePassword"><fieldset :disabled="passwordBusy"><input type="hidden" name="username" :value="user.email" autocomplete="username" /><label class="binding-field"><span>{{ t("当前密码") }}</span><input v-model="currentPassword" type="password" autocomplete="current-password" required /></label><label class="binding-field"><span>{{ t("新密码") }}</span><input v-model="newPassword" type="password" autocomplete="new-password" required aria-describedby="password-rule" /></label><p id="password-rule" class="password-rule">{{ t("8–128 个字符，须同时包含英文字母、数字和符号；空白不计作符号。") }}</p><label class="binding-field"><span>{{ t("确认新密码") }}</span><input v-model="confirmPassword" type="password" autocomplete="new-password" required /></label><button class="primary-button" type="submit" :disabled="passwordBusy || actionBusy">{{ passwordBusy ? t('正在修改…') : t('修改密码并重新登录') }}</button></fieldset></form></section><div class="account-logout"><div><h3>{{ t("退出当前账号") }}</h3><p>{{ t("退出后需要重新登录才能访问工作台。") }}</p></div><button class="secondary-button" type="button" :disabled="logoutBusy || passwordBusy || actionBusy || charactersBusy || texturesBusy || wardrobeBusy" @click="logout">{{ logoutBusy ? t('正在退出…') : t('退出登录') }}</button></div></div></section>
+          <section v-else-if="accountTab === 'profile'" class="account-panel panel" aria-labelledby="account-title"><div class="account-block account-overview"><div class="account-section-heading"><div><h2>{{ t('个人资料') }}</h2><p>{{ t('头像、昵称和站内身份信息。') }}</p></div></div><div class="account-profile"><img class="user-avatar large" :src="'/api/avatars/' + user.id + '.png?v=' + avatarVersion" alt="" width="64" height="64" /><div><h2 id="account-title">{{ user.nickname || t('我的账号') }}</h2><p>{{ t('已登录 {name}', { name: site.name }) }}</p></div></div><dl class="account-fields"><div><dt>{{ t("昵称") }}</dt><dd>{{ user.nickname || t('未设置') }}</dd></div><div><dt>{{ t("邮箱") }}</dt><dd>{{ user.email }}</dd></div><div><dt>{{ t('邮箱状态') }}</dt><dd>{{ user.emailVerified ? t('已验证') : t('未验证') }}</dd></div></dl></div><div class="account-block account-security"><div class="account-section-heading"><div><h2>{{ t('登录与安全') }}</h2><p>{{ t('更新个人资料、Passkey、双重验证、设备会话与密码。') }}</p></div></div><ProfileSettings :csrf-token="csrfToken" :characters="characters" @updated="profileUpdated" @expired="expireSession" /><ConnectorAccount :csrf-token="csrfToken" @expired="clearSession" /><OAuthAccount :csrf-token="csrfToken" @expired="clearSession" /><OIDCAccount :csrf-token="csrfToken" @expired="expireSession" /><MinecraftAccount :csrf-token="csrfToken" @expired="expireSession" /><TOTPSettings :csrf-token="csrfToken" @expired="expireSession" @updated="securityRefreshKey++; void profileUpdated()" /><SecuritySettings :csrf-token="csrfToken" :refresh-key="securityRefreshKey" @expired="expireSession" @updated="profileUpdated" /><section v-if="!user.emailVerified && !site.manualEmailVerification" class="account-password"><h3>{{ t('验证邮箱') }}</h3><button class="secondary-button" type="button" :disabled="verificationBusy || !site.mailEnabled" @click="sendVerificationMail">{{ verificationBusy ? t('正在发送验证邮件…') : t('发送验证邮件') }}</button></section><EmailChangeSettings :csrf-token="csrfToken" :email="user.email" :mail-enabled="site.mailEnabled" :email-domains="site.emailDomains" @expired="expireSession" /><section class="account-password" aria-labelledby="password-title"><h3 id="password-title">{{ t("修改密码") }}</h3><p>{{ t("修改密码后，所有网页会话与游戏令牌都将失效，需要重新登录，且系统将向原绑定邮箱发送安全变更提醒。") }}</p><form class="password-form" @submit.prevent="changePassword"><fieldset :disabled="passwordBusy"><input type="hidden" name="username" :value="user.email" autocomplete="username" /><label class="binding-field"><span>{{ t("当前密码") }}</span><input v-model="currentPassword" type="password" autocomplete="current-password" required /></label><label class="binding-field"><span>{{ t("新密码") }}</span><input v-model="newPassword" type="password" autocomplete="new-password" required aria-describedby="password-rule" /></label><p id="password-rule" class="password-rule">{{ t("8–128 个字符，须同时包含英文字母、数字和符号；空白不计作符号。") }}</p><label class="binding-field"><span>{{ t("确认新密码") }}</span><input v-model="confirmPassword" type="password" autocomplete="new-password" required /></label><button class="primary-button" type="submit" :disabled="passwordBusy || actionBusy">{{ passwordBusy ? t('正在修改…') : t('修改密码并重新登录') }}</button></fieldset></form></section><DeviceSessions :csrf-token="csrfToken" @expired="expireSession" /><div class="account-logout"><div><h3>{{ t("退出当前账号") }}</h3><p>{{ t("退出后需要重新登录才能访问工作台。") }}</p></div><button class="secondary-button" type="button" :disabled="logoutBusy || passwordBusy || actionBusy || charactersBusy || texturesBusy || wardrobeBusy" @click="logout">{{ logoutBusy ? t('正在退出…') : t('退出登录') }}</button></div></div></section>
           <PointsPanel v-else-if="accountTab === 'points'" :csrf-token="csrfToken" @expired="expireSession" />
           <IntegrationPanel v-else-if="accountTab === 'integration'" :non-email-login="!!site.yggNonEmailLogin" />
           <ReportsView v-else-if="accountTab === 'reports'" :csrf-token="csrfToken" @expired="expireSession" />

@@ -6,14 +6,23 @@
 
 ### 新增
 
-- 新增自助更换绑定邮箱流程（Schema 30：`email_change_requests` 表）：登录用户可在「账号 → 个人资料与安全」验证当前密码后向新邮箱发送 30 分钟一次性确认链接（遵循注册邮箱域名策略，可随时取消待确认申请），确认后更新邮箱为已验证状态、撤销全部网页会话与游戏令牌，并写入个人通知（按凭据策略从业务备份排除）。
-- 管理后台「用户管理 → 管理账号」弹窗支持管理员直接修改用户绑定邮箱，校验唯一性并同步撤销所有网页会话与游戏令牌，记录 `user.change_email` 审计事件与个人通知。
-- 邮件样式新增顶部宽幅 Banner 图片（`bannerUrl`）、Logo 置于品牌名前方的页头排版，以及 `更换邮箱`（`changeEmail` / `change-email`）模板文案配置与实时样例预览。
-- 补充 Docker（`USER 65532:65532` 命名卷与宿主机 Bind Mount 赋权）及 Linux / `systemd`（`ProtectSystem=strict` 与 `ReadWritePaths=`）下独立备份路径配置与报错排查文档，并在「运维与存储」表单补充路径提示。
+- 新增可选 Passkey（WebAuthn）无密码登录与两步验证方式（Schema 31：`user_passkeys`、`user_security_preferences`、`auth_challenges` 表）：纯零依赖实现 ES256 / RS256 / EdDSA 凭证校验与硬件安全密钥/系统生物识别注册管理；新注册用户首次登录展示可选的安全加固引导横幅，并在「账号 → 个人资料与安全」提供两步验证总开关（关闭需输入当前密码或已完成 2FA 校验）及默认首选第二因子设置（`totp` / `passkey`）。
+- 新增设备与游戏会话管理（Schema 31 扩展 `web_sessions` / `game_tokens` 元数据列）：用户可查看活跃网页会话与启动器 Yggdrasil 游戏令牌的摘要 UA、IP、登录方式与最近使用时间，支持踢出单个其他网页会话、一键登出其余全部网页端以及吊销指定或全部启动器令牌。
+- 升级两阶段更换绑定邮箱与全链路安全告警（Schema 31 扩展 `email_change_requests`）：换绑时须先通过原绑定邮箱 6 位验证码校验身份（原邮箱不可用时支持通过已启用的 TOTP 或 Passkey 替代校验），再向新邮箱发送 30 分钟确认链接；当触发换绑邮箱、自助修改/重置密码或管理员修改邮箱/重置密码时，系统均会向原绑定邮箱投递独立安全告警邮件（不附带高危直链）。
+- 扩展「游戏接入」服务端联机接入辅助：`GET /api/integration` 新增 `serverIntegration` 配置块，前端提供 Paper / Fabric / Velocity / BungeeCord 一键启动参数生成、`authlib-injector` 官方源与 BMCLAPI 镜像下载脚本以及可选预取 Yggdrasil 元数据 Base64（`-Dauthlibinjector.yggdrasil.prefetched`）开关。
+- 新增异地 S3 备份同步与加密归档（Schema 31 支持，CLI 新增 `decrypt-backup`）：支持复用已配置的对象存储或独立 S3 目标、远程按份数自动清理、`backup.completed` / `backup.failed` Webhook 通知、可选 `.tar.gz.wsenc` 加密打包，以及离线 `wishingskin decrypt-backup` 解包恢复流程。
+- 邮件样式新增顶部宽幅 Banner 图片（`bannerUrl`）、Logo 置于品牌名前方的页头排版与 `更换邮箱` 模板定制；管理后台「用户管理 → 管理账号」支持直接修改用户邮箱并记录 `user.change_email` 审计事件；补充 Docker（`USER 65532:65532`）及 Linux / `systemd` 备份路径配置文档。
+
+### 改进与性能优化
+
+- 性能与网络加固：复用全局池化 `*http.Transport` 单例（插件出站转发、Turnstile 校验等）避免高频建连与 TLS 握手开销；合并存储配置 SQL 查询并按密文摘要缓存 S3 客户端实例；将限流器过期限流清理改为按 `lastSweep` 节流并优化单键 O(1) 检查；调大插件 `route` 执行与 HTTP 写超时至 90s/95s 以匹配长耗时 AI 请求；Schema 31 为高频关联查询补充 13 个索引并消除备份列表页空闲 3 秒轮询与重复 i18n 键。
 
 ### 伴随插件更新（[WishingSkin/plugins](https://github.com/WishingSkin/plugins)）
 
-- `wishingskin.ai-skin`：新增用户自带 API Key（BYOK，含开关策略、免扣积分/每日上限选项、仅内存密钥与公网 HTTPS 强 SSRF 防护、工作台预设与 `/byok/test` 连通性测试），并扩展 OpenAI Chat / Responses / Images、Anthropic Messages 与 Google Gemini / Imagen 多协议及同步 JSON / SSE 流式 / NDJSON / Base64 / URL / 原始二进制 / 异步轮询响应适配。
+- `wishingskin.ai-skin`：新增用户自带 API Key（BYOK）、多协议与多响应模式适配、`POST /models` 与 `POST /admin/models` 上游模型列表拉取、`64×32`/`128×64`/`256×128` 披风与鞘翅双 UV AI 生成，以及 `image_api` 2–3 版正交草案并行生成（`awaiting_selection` 状态暂不扣分，`POST /jobs/select` 选定投影后单次结算积分），并支持向 `render-card` 与 `skin-editor` 跨工具流转。
+- `wishingskin.render-card`：新增 `POST /poster` 透明背景角色海报导出接口（支持正面/背面/双视图、已穿戴或草稿披风叠加、可选像素铭牌与 `draftPoster` 跨插件联动）。
+- `wishingskin.skin-editor`：新增 `64×32` 披风与鞘翅画布模式、框选区域与 `POST /ai/redraw` 严格掩膜 AI 局部重绘（支持记忆级 BYOK）、画布主色聚类提色、对称中轴线与一键对侧镜像，以及实时 3D 动作（站立/待机/行走/奔跑）与外层切换。
+- `wishingskin.cape-studio`（新增官方插件）：支持 Minecraft 原版 16 色染料与 40 种旗帜图案、`/give`（1.20.5+ / 旧版 NBT / 简写）解析、渐变 + 4×4 Bayer 抖动与像素徽章合成、多分辨率披风与匹配鞘翅导出及联动精修；复用共享安全 HTTP 连接池。
 
 ## [0.3.0] - 2026-11-27
 

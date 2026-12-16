@@ -13,6 +13,19 @@ import (
 
 var ErrInvalid = errors.New("challenge rejected")
 
+var defaultHTTPClient = func() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 16
+	tr.MaxIdleConnsPerHost = 8
+	tr.IdleConnTimeout = 60 * time.Second
+	tr.TLSHandshakeTimeout = 5 * time.Second
+	return &http.Client{
+		Timeout:       6 * time.Second,
+		Transport:     tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}()
+
 type Client struct {
 	Secret, Hostname string
 	HTTP             *http.Client
@@ -35,7 +48,7 @@ func (c *Client) Verify(ctx context.Context, token, ip, action string) error {
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := c.HTTP
 	if client == nil {
-		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		client = defaultHTTPClient
 	}
 	response, err := client.Do(req)
 	if err != nil {

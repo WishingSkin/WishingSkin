@@ -167,6 +167,15 @@ func (policy ContentPolicy) ValidCategory(category string) bool {
 	return category == "" || slices.Contains(policy.Categories, category)
 }
 
+func ParseContentPolicy(raw string, hasRaw bool) (ContentPolicy, error) {
+	var policy ContentPolicy
+	var err error
+	if hasRaw {
+		err = json.Unmarshal([]byte(raw), &policy)
+	}
+	return policy.Normalized(), err
+}
+
 func ReadContentPolicy(ctx context.Context, reader RowReader) (ContentPolicy, error) {
 	var policy ContentPolicy
 	err := readSetting(ctx, reader, "SELECT value FROM settings WHERE setting_key='content_policy'", &policy)

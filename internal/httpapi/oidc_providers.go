@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"strings"
@@ -53,6 +54,37 @@ func (a *Server) findOIDCSettings(ctx context.Context, reader settingReader, id 
 		}
 	}
 	return OIDCSettings{}, errCredentials
+}
+
+func (a *Server) parsePublicOIDCProviders(cfgRaw string, hasCfg bool, providersRaw string, hasProviders bool, hasPluginRow bool, pluginEnabled bool) ([]map[string]any, OIDCSettings, error) {
+	first, err := a.parseOIDCConfiguration(cfgRaw, hasCfg)
+	if err != nil {
+		return nil, OIDCSettings{}, err
+	}
+	effectivePlugin := pluginEnabled
+	if !hasPluginRow {
+		effectivePlugin = first.Enabled
+	}
+	values := []OIDCSettings{first}
+	if hasProviders {
+		var sealed string
+		if err := json.Unmarshal([]byte(providersRaw), &sealed); err != nil {
+			return nil, OIDCSettings{}, err
+		}
+		var extra []OIDCSettings
+		if err := a.openOIDC(sealed, &extra, "providers"); err != nil {
+			return nil, OIDCSettings{}, err
+		}
+		values = append(values, extra...)
+	}
+	result := []map[string]any{}
+	for _, v := range values {
+		if effectivePlugin && v.Enabled {
+			result = append(result, map[string]any{"id": v.ID, "name": v.Name})
+		}
+	}
+	first.Enabled = first.Enabled && effectivePlugin
+	return result, first, nil
 }
 
 func (a *Server) publicOIDCProviders(ctx context.Context) ([]map[string]any, error) {

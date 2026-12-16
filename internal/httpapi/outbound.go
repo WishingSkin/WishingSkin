@@ -82,24 +82,30 @@ func safeExtensionDialContext(ctx context.Context, network, address string) (net
 	return nil, errBlockedOutboundIP
 }
 
-func newSafeExtensionClient(timeout time.Duration) *http.Client {
+var safeExtensionTransport = func() *http.Transport {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.Proxy = nil
 	tr.DialContext = safeExtensionDialContext
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 8
+	tr.IdleConnTimeout = 60 * time.Second
+	tr.TLSHandshakeTimeout = 5 * time.Second
+	tr.ResponseHeaderTimeout = 10 * time.Second
+	return tr
+}()
+
+func newSafeExtensionClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     tr,
+		Transport:     safeExtensionTransport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
 func newSafeExtensionDownloadClient(timeout time.Duration) *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.Proxy = nil
-	tr.DialContext = safeExtensionDialContext
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: tr,
+		Transport: safeExtensionTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("too many redirects")

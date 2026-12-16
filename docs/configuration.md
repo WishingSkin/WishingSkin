@@ -55,9 +55,10 @@ wishingskin [command] [flags]
 | `create-admin` | 在空账号库交互式创建首个管理员 | 要求真实交互终端，不从参数或管道读取密码；从 BS 迁入时不要执行 |
 | `backup` | 停写后导出完整离线业务备份 | `--offline --directory <新目录路径>`；须先停止所有写入实例 |
 | `restore` | 将离线备份恢复到全新空数据库与空材质目录 | `--offline --directory <备份目录路径>`；要求先用同版本执行 `migrate`，且目标目录尚不存在 |
+| `decrypt-backup` | 解包（或解密 `.tar.gz.wsenc`）异地同步归档至目标目录 | `--input <归档路径> --output <解包目录>`；可选 `--passphrase-env`（默认 `WS_BACKUP_PASSPHRASE`）或 `--passphrase-file <口令文件>` |
 | `export-bs` | 只读导出 Blessing Skin 6.0.2 快照 JSON | `--source-info <元数据 JSON> --output <新快照路径> [--table-prefix <前缀>]`，需设置 `WS_BS_SOURCE_DSN` |
 | `preflight` | 离线校验 BS 快照与源材质目录，不连接数据库 | `--snapshot <快照路径> --source-textures <源材质目录>` |
 | `import-bs` | 将通过预检查的 BS 快照导入全新空 WishingSkin 目标 | `--snapshot <快照路径> --source-textures <源材质目录>` |
-| `import-textures` | 批量导入本地目录 PNG 皮肤与披风到指定账号 | `--dir <PNG 目录> --owner <用户ID或邮箱>`，可选 `--recursive`、`--kind <auto\|skin\|cape>`、`--model <default\|slim>`、`--public`、`--category <分类>`、`--tags <逗号分隔>`、`--dry-run`、`--skip-review`、`--skip-duplicates`；遵循当前 `content_policy` 宽高与大小上限，正式导入自动执行 `migrate`，`--dry-run` 要求库已处于当前 schema（30） |
+| `import-textures` | 批量导入本地目录 PNG 皮肤与披风到指定账号 | `--dir <PNG 目录> --owner <用户ID或邮箱>`，可选 `--recursive`、`--kind <auto\|skin\|cape>`、`--model <default\|slim>`、`--public`、`--category <分类>`、`--tags <逗号分隔>`、`--dry-run`、`--skip-review`、`--skip-duplicates`；遵循当前 `content_policy` 宽高与大小上限，正式导入自动执行 `migrate`，`--dry-run` 要求库已处于当前 schema（31） |
 
 详细操作顺序与回退边界请分别参考[生产自部署手册](deployment.md)、[备份与恢复](backup-restore.md)和[Blessing Skin 迁移手册](migration-runbook.md)。

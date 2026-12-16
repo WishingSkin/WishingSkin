@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/WishingSkin/WishingSkin/internal/securebox"
@@ -89,25 +90,43 @@ func (a *Server) updateObjectStorage(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]bool{"saved": true})
 }
 func (a *Server) objectStore(ctx context.Context) (blob.BlobStore, error) {
-	enabled, err := a.storedPluginEnabled(ctx, "wishingskin.object-storage")
+	var enabled bool
+	var sealedRaw sql.NullString
+	err := a.s.DB.QueryRowContext(
+		ctx,
+		a.s.Bind("SELECT COALESCE((SELECT enabled FROM plugins WHERE plugin_id=?), FALSE), (SELECT value FROM settings WHERE setting_key='object_storage_config')"),
+		"wishingskin.object-storage",
+	).Scan(&enabled, &sealedRaw)
 	if err != nil || !enabled {
 		return nil, err
 	}
-	options, sealed, err := a.objectStorageSettings(ctx)
-	if err != nil {
+	if !sealedRaw.Valid || sealedRaw.String == "" {
+		return nil, errors.New("object storage not configured")
+	}
+	var sealed string
+	if err := json.Unmarshal([]byte(sealedRaw.String), &sealed); err != nil {
 		return nil, err
 	}
 	if sealed == "" {
 		return nil, errors.New("object storage not configured")
 	}
+	configHash := tokenHash(sealed)
 	a.storageMu.Lock()
 	defer a.storageMu.Unlock()
-	if a.storageConfigHash != tokenHash(sealed) {
+	if a.storageConfigHash != configHash || a.remoteStorage == nil {
+		plain, err := securebox.Open(a.cfg.SettingsKey, sealed, "wishingskin:object-storage:v1")
+		if err != nil {
+			return nil, err
+		}
+		var options localstorage.S3Options
+		if err := json.Unmarshal([]byte(plain), &options); err != nil {
+			return nil, err
+		}
 		a.remoteStorage, err = localstorage.NewS3(options)
 		if err != nil {
 			return nil, err
 		}
-		a.storageConfigHash = tokenHash(sealed)
+		a.storageConfigHash = configHash
 	}
 	return a.remoteStorage, nil
 }

@@ -39,7 +39,15 @@ let pickerResolver: ((value: Record<string, unknown>) => void) | undefined
 let pickerToken = 0
 let pickerAbort: AbortController | undefined
 
-const livePreview = ref<{ title: string; model: string; dataUrl: string } | null>(null)
+const livePreview = ref<{
+  title: string
+  model: string
+  dataUrl: string
+  capeDataUrl?: string
+  backEquipment?: 'cape' | 'elytra'
+  pose?: 'none' | 'idle' | 'walk' | 'run'
+  outerLayer?: boolean
+} | null>(null)
 
 const fontCache = new Map<string, string>()
 
@@ -301,6 +309,7 @@ async function handlePluginRequest(message: Record<string, unknown>, target: Win
   }
   const controller = new AbortController()
   requests.set(id, controller)
+  const timeoutHandle = setTimeout(() => controller.abort(), 95000)
   const version = generation
   try {
     const response = await fetch(endpoint, {
@@ -328,6 +337,7 @@ async function handlePluginRequest(message: Record<string, unknown>, target: Win
   } catch {
     if (version === generation) respond(503, { error: 'Request failed' })
   } finally {
+    clearTimeout(timeoutHandle)
     if (version === generation) requests.delete(id)
   }
 }
@@ -536,20 +546,29 @@ async function handleHostBridge(message: Record<string, unknown>, target: Window
   }
   if (action === 'setPreview') {
     const rawB64 = typeof payload.pngBase64 === 'string' ? payload.pngBase64.trim() : ''
-    if (!rawB64) {
+    const rawCapeB64 = typeof payload.capePngBase64 === 'string' ? payload.capePngBase64.trim() : ''
+    if (!rawB64 && !rawCapeB64) {
       livePreview.value = null
       reply(true, 200, { cleared: true })
       return
     }
-    if (rawB64.length > 2 * 1024 * 1024) {
+    if (rawB64.length > 2 * 1024 * 1024 || rawCapeB64.length > 2 * 1024 * 1024) {
       reply(false, 413, undefined, 'Preview PNG too large')
       return
     }
-    const dataUrl = rawB64.startsWith('data:image/png;base64,') ? rawB64 : `data:image/png;base64,${rawB64}`
+    const dataUrl = rawB64 ? (rawB64.startsWith('data:image/png;base64,') ? rawB64 : `data:image/png;base64,${rawB64}`) : ''
+    const capeDataUrl = rawCapeB64 ? (rawCapeB64.startsWith('data:image/png;base64,') ? rawCapeB64 : `data:image/png;base64,${rawCapeB64}`) : ''
+    const nextBack: 'cape' | 'elytra' = payload.backEquipment === 'elytra' ? 'elytra' : 'cape'
+    const nextPose: 'none' | 'idle' | 'walk' | 'run' = payload.pose === 'idle' || payload.pose === 'walk' || payload.pose === 'run' ? payload.pose : 'none'
+    const nextOuter = payload.outerLayer === undefined ? true : payload.outerLayer === true
     livePreview.value = {
       title: typeof payload.title === 'string' && payload.title.trim() ? payload.title.trim().slice(0, 64) : '3D 实时预览',
       model: payload.model === 'slim' ? 'slim' : 'default',
       dataUrl,
+      capeDataUrl,
+      backEquipment: nextBack,
+      pose: nextPose,
+      outerLayer: nextOuter,
     }
     reply(true, 200, { active: true })
     return
@@ -722,7 +741,18 @@ onBeforeUnmount(() => {
         <h3>{{ t(livePreview.title) }}</h3>
         <button type="button" class="text-button" @click="livePreview = null">{{ t('收起') }}</button>
       </div>
-      <CharacterViewer compact :name="livePreview.title" :model="livePreview.model" skin-hash="" cape-hash="" :skin-data-url="livePreview.dataUrl" />
+      <CharacterViewer
+        compact
+        :name="livePreview.title"
+        :model="livePreview.model"
+        skin-hash=""
+        cape-hash=""
+        :skin-data-url="livePreview.dataUrl"
+        :cape-data-url="livePreview.capeDataUrl"
+        :initial-back-equipment="livePreview.backEquipment"
+        :initial-pose="livePreview.pose"
+        :initial-outer-layer="livePreview.outerLayer"
+      />
     </aside>
   </div>
 </template>

@@ -7,16 +7,27 @@ import type { SkinViewer } from 'skinview3d'
 import { t } from '../i18n'
 import { defaultPreviewSkin, disposePreview } from './previewModel'
 
-const props = defineProps<{ name: string; model: string; skinHash: string; capeHash: string; skinDataUrl?: string; compact?: boolean }>()
+const props = defineProps<{
+  name: string
+  model: string
+  skinHash: string
+  capeHash: string
+  skinDataUrl?: string
+  capeDataUrl?: string
+  initialBackEquipment?: 'cape' | 'elytra'
+  initialPose?: 'none' | 'idle' | 'walk' | 'run'
+  initialOuterLayer?: boolean
+  compact?: boolean
+}>()
 const emit = defineEmits<{ fallback: [] }>()
 const stage = ref<HTMLDivElement>()
 const canvas = ref<HTMLCanvasElement>()
 const state = ref<'loading' | 'ready' | 'error'>('loading')
 const attempt = ref(0)
 const rotating = ref(false)
-const pose = ref<'none' | 'idle' | 'walk' | 'run'>('none')
-const outerLayer = ref(true)
-const backEquipment = ref<'cape' | 'elytra'>('cape')
+const pose = ref<'none' | 'idle' | 'walk' | 'run'>(props.initialPose || 'none')
+const outerLayer = ref(props.initialOuterLayer !== false)
+const backEquipment = ref<'cape' | 'elytra'>(props.initialBackEquipment === 'elytra' ? 'elytra' : 'cape')
 const reducedMotion = ref(false)
 let viewer: SkinViewer | undefined
 let controller: AbortController | undefined
@@ -55,7 +66,7 @@ function updateMotion() {
 function applyAppearanceOptions() {
   if (!viewer || state.value !== 'ready') return
   viewer.playerObject.skin.setOuterLayerVisible(outerLayer.value)
-  if (props.capeHash) {
+  if (props.capeHash || props.capeDataUrl) {
     viewer.playerObject.backEquipment = backEquipment.value
   }
   draw()
@@ -174,9 +185,10 @@ async function initialize() {
     resize()
     phase = 'texture'
     const skinSource = props.skinDataUrl || (props.skinHash ? `/textures/${encodeURIComponent(props.skinHash)}` : defaultPreviewSkin(props.model))
+    const capeSource = props.capeDataUrl || (props.capeHash ? `/textures/${encodeURIComponent(props.capeHash)}` : '')
     const [skin, cape] = await Promise.all([
       loadTexture(skinSource, '皮肤', request.signal, bitmaps),
-      props.capeHash ? loadTexture(`/textures/${encodeURIComponent(props.capeHash)}`, '披风', request.signal, bitmaps) : Promise.resolve(null),
+      capeSource ? loadTexture(capeSource, '披风', request.signal, bitmaps) : Promise.resolve(null),
     ])
     if (!mounted || run !== generation || request.signal.aborted) return
     current.loadSkin(skin, { model: props.model })
@@ -206,7 +218,8 @@ function setView(view: 'front' | 'back' | 'reset') {
   if (view === 'back') viewer.camera.position.z *= -1
   if (view === 'reset') {
     const distance = viewer.camera.position.length()
-    viewer.camera.position.set(distance * 0.36, distance * 0.12, distance * (props.capeHash && !props.skinHash ? -0.93 : 0.93)).setLength(distance)
+    const capeOnly = (props.capeHash || props.capeDataUrl) && !props.skinHash && !props.skinDataUrl
+    viewer.camera.position.set(distance * 0.36, distance * 0.12, distance * (capeOnly ? -0.93 : 0.93)).setLength(distance)
   }
   viewer.controls.target.set(0, 0, 0)
   viewer.controls.update()
@@ -233,14 +246,16 @@ function motionChanged() {
 }
 
 let skinUpdateGeneration = 0
+let capeUpdateGeneration = 0
 
 async function refreshLiveSkin() {
-  if (!viewer || state.value !== 'ready' || !props.skinDataUrl) return
+  if (!viewer || state.value !== 'ready') return
   if (props.model !== 'default' && props.model !== 'slim') return
+  const src = props.skinDataUrl || (props.skinHash ? `/textures/${encodeURIComponent(props.skinHash)}` : defaultPreviewSkin(props.model))
   const run = ++skinUpdateGeneration
   const current = viewer
   try {
-    const response = await fetch(props.skinDataUrl)
+    const response = await fetch(src)
     if (!response.ok || !mounted || run !== skinUpdateGeneration || viewer !== current) return
     const bitmap = await createImageBitmap(await response.blob())
     try {
@@ -255,12 +270,52 @@ async function refreshLiveSkin() {
   }
 }
 
+async function refreshLiveCape() {
+  if (!viewer || state.value !== 'ready') return
+  const src = props.capeDataUrl || (props.capeHash ? `/textures/${encodeURIComponent(props.capeHash)}` : '')
+  const run = ++capeUpdateGeneration
+  const current = viewer
+  if (!src) {
+    current.loadCape(null)
+    applyAppearanceOptions()
+    return
+  }
+  try {
+    const response = await fetch(src)
+    if (!response.ok || !mounted || run !== capeUpdateGeneration || viewer !== current) return
+    const bitmap = await createImageBitmap(await response.blob())
+    try {
+      if (!mounted || run !== capeUpdateGeneration || viewer !== current) return
+      current.loadCape(bitmap, { backEquipment: backEquipment.value })
+      applyAppearanceOptions()
+    } finally {
+      bitmap.close()
+    }
+  } catch {
+    // Keep last rendered cape frame on transient decode errors.
+  }
+}
+
 watch(rotating, updateMotion)
 watch(pose, updateMotion)
 watch([outerLayer, backEquipment], applyAppearanceOptions)
+watch(() => props.initialBackEquipment, (next) => {
+  backEquipment.value = next === 'elytra' ? 'elytra' : 'cape'
+})
+watch(() => props.initialPose, (next) => {
+  if (next === 'none' || next === 'idle' || next === 'walk' || next === 'run') pose.value = next
+})
+watch(() => props.initialOuterLayer, (next) => {
+  if (typeof next === 'boolean') outerLayer.value = next
+})
 watch([() => props.skinDataUrl, () => props.model], () => {
-  if (props.skinDataUrl && viewer && state.value === 'ready') {
+  if (viewer && state.value === 'ready') {
     void refreshLiveSkin()
+  }
+})
+watch(() => props.capeDataUrl, () => {
+  if (viewer && state.value === 'ready') {
+    void refreshLiveCape()
   }
 })
 onMounted(() => {
@@ -314,7 +369,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="viewer-motion-buttons">
         <button class="secondary-button rotation-button" type="button" :aria-pressed="outerLayer" :disabled="state !== 'ready'" @click="outerLayer = !outerLayer">{{ t('外层饰品') }}</button>
-        <button v-if="capeHash" class="secondary-button rotation-button" type="button" :aria-pressed="backEquipment === 'elytra'" :disabled="state !== 'ready'" @click="backEquipment = backEquipment === 'cape' ? 'elytra' : 'cape'">{{ backEquipment === 'elytra' ? t('切换披风') : t('切换鞘翅') }}</button>
+        <button v-if="capeHash || capeDataUrl" class="secondary-button rotation-button" type="button" :aria-pressed="backEquipment === 'elytra'" :disabled="state !== 'ready'" @click="backEquipment = backEquipment === 'cape' ? 'elytra' : 'cape'">{{ backEquipment === 'elytra' ? t('切换披风') : t('切换鞘翅') }}</button>
         <button class="secondary-button rotation-button" type="button" :aria-pressed="rotating" :disabled="state !== 'ready' || reducedMotion" @click="rotating = !rotating">{{ rotating ? t('停止旋转') : t('自动旋转') }}</button>
         <label class="viewer-pose-select">
           <span class="sr-only">{{ t('动作') }}</span>
@@ -327,7 +382,7 @@ onBeforeUnmount(() => {
         </label>
       </div>
     </div>
-    <p v-if="state === 'ready' && !skinHash" class="viewer-note">{{ t('默认皮肤：{name}', { name: model === 'slim' ? 'Alex' : 'Steve' }) }}</p>
+    <p v-if="state === 'ready' && !skinHash && !skinDataUrl" class="viewer-note">{{ t('默认皮肤：{name}', { name: model === 'slim' ? 'Alex' : 'Steve' }) }}</p>
     <p v-if="reducedMotion" class="viewer-note">{{ t("已启用减少动态效果。") }}</p>
   </section>
 </template>

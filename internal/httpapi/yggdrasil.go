@@ -108,6 +108,42 @@ func (a *Server) signingKeyFrom(ctx context.Context, q yggQuerier) (*rsa.Private
 	}
 	return k, k.Validate()
 }
+func (a *Server) yggdrasilMetadataPayload(ctx context.Context) (map[string]any, error) {
+	k, err := a.signingKeyFrom(ctx, a.s.DB)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	origin, _ := url.Parse(a.cfg.PublicURL)
+	brand, err := a.siteBranding(ctx)
+	if err != nil {
+		return nil, err
+	}
+	version := strings.TrimSpace(a.cfg.Version)
+	if version == "" {
+		version = "0.1.0-dev"
+	}
+	nonEmailLogin, err := yggNonEmailLogin(ctx, a.s.DB)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"meta": map[string]any{
+			"serverName":                 brand.Name,
+			"implementationName":         "WishingSkin",
+			"implementationVersion":      version,
+			"feature.non_email_login":    nonEmailLogin,
+			"feature.username_check":     true,
+			"feature.enable_profile_key": false,
+		},
+		"skinDomains":        []string{origin.Hostname()},
+		"signaturePublickey": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})),
+	}, nil
+}
+
 func (a *Server) metadata(w http.ResponseWriter, r *http.Request) {
 	k, err := a.signingKey(r)
 	if err != nil {
@@ -205,7 +241,7 @@ func (a *Server) gameAuthenticate(w http.ResponseWriter, r *http.Request) {
 	} else if len(profiles) == 1 {
 		selected = profiles[0]
 	}
-	err = a.issueGameToken(r.Context(), tx, token, body.ClientToken, u.ID, selected.ID)
+	err = a.issueGameToken(r.Context(), tx, r, token, body.ClientToken, u.ID, selected.ID)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -240,6 +276,7 @@ func (a *Server) gameValidate(w http.ResponseWriter, r *http.Request) {
 		yfail(w, 503, "ServiceUnavailableException", "Validation unavailable")
 		return
 	}
+	a.touchGameToken(r.Context(), tokenHash(body.AccessToken), r)
 	w.WriteHeader(204)
 }
 func (a *Server) gameInvalidate(w http.ResponseWriter, r *http.Request) {
@@ -366,8 +403,9 @@ func (a *Server) lockGameToken(ctx context.Context, tx *sql.Tx, hash string) (ga
 }
 
 // The caller holds the user row lock, so simultaneous issuances share one cap.
-func (a *Server) issueGameToken(ctx context.Context, tx *sql.Tx, access, client string, id int64, profile string) error {
-	if _, err := tx.ExecContext(ctx, a.s.Bind("DELETE FROM game_tokens WHERE user_id=? AND expires_at<=?"), id, time.Now().Unix()); err != nil {
+func (a *Server) issueGameToken(ctx context.Context, tx *sql.Tx, r *http.Request, access, client string, id int64, profile string) error {
+	now := time.Now().Unix()
+	if _, err := tx.ExecContext(ctx, a.s.Bind("DELETE FROM game_tokens WHERE user_id=? AND expires_at<=?"), id, now); err != nil {
 		return err
 	}
 	var cutoffHash string
@@ -382,8 +420,15 @@ func (a *Server) issueGameToken(ctx context.Context, tx *sql.Tx, access, client 
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, a.s.Bind("INSERT INTO game_tokens(token_hash,client_token,user_id,profile_uuid,expires_at) VALUES(?,?,?,?,?)"), tokenHash(access), client, id, profile, time.Now().Add(gameTokenLifetime).Unix())
+	ip, ua := requestMeta(r)
+	_, err = tx.ExecContext(ctx, a.s.Bind("INSERT INTO game_tokens(token_hash,client_token,user_id,profile_uuid,expires_at,created_at,last_used_at,ip_address,user_agent) VALUES(?,?,?,?,?,?,?,?,?)"), tokenHash(access), client, id, profile, now+int64(gameTokenLifetime/time.Second), now, now, ip, ua)
 	return err
+}
+
+func (a *Server) touchGameToken(ctx context.Context, hash string, r *http.Request) {
+	now := time.Now().Unix()
+	ip, ua := requestMeta(r)
+	_, _ = a.s.DB.ExecContext(ctx, a.s.Bind("UPDATE game_tokens SET last_used_at=?,ip_address=CASE WHEN ?<>'' THEN ? ELSE ip_address END,user_agent=CASE WHEN ?<>'' THEN ? ELSE user_agent END WHERE token_hash=? AND (last_used_at=0 OR last_used_at<?)"), now, ip, ip, ua, ua, hash, now-300)
 }
 
 func (a *Server) gameRefresh(w http.ResponseWriter, r *http.Request) {
@@ -443,7 +488,7 @@ func (a *Server) gameRefresh(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM game_tokens WHERE token_hash=?"), tokenHash(body.AccessToken))
 	}
 	if err == nil {
-		err = a.issueGameToken(r.Context(), tx, access, old.ClientToken, old.UserID, selected)
+		err = a.issueGameToken(r.Context(), tx, r, access, old.ClientToken, old.UserID, selected)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -552,6 +597,7 @@ func (a *Server) gameJoin(w http.ResponseWriter, r *http.Request) {
 		a.gameTokenError(w, err, "Join unavailable")
 		return
 	}
+	a.touchGameToken(r.Context(), hash, r)
 	w.WriteHeader(204)
 }
 

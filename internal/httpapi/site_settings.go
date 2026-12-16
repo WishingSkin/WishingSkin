@@ -18,34 +18,32 @@ type siteBranding struct {
 	NoticeFormat string `json:"noticeFormat,omitempty"`
 }
 
-func (a *Server) siteBranding(ctx context.Context) (siteBranding, error) {
+func parseSiteBranding(m map[string]string) siteBranding {
 	brand := siteBranding{Name: "WishingSkin"}
-	rows, err := a.s.DB.QueryContext(ctx, "SELECT setting_key,value FROM settings WHERE setting_key IN ('site_name','site_tagline','site_footer','site_notice','site_notice_format')")
+	if v := m["site_name"]; v != "" {
+		brand.Name = v
+	}
+	if v, ok := m["site_tagline"]; ok {
+		brand.Tagline = v
+	}
+	if v, ok := m["site_footer"]; ok {
+		brand.Footer = v
+	}
+	if v, ok := m["site_notice_format"]; ok {
+		brand.NoticeFormat = v
+	}
+	if v, ok := m["site_notice"]; ok {
+		brand.Notice = v
+	}
+	return brand
+}
+
+func (a *Server) siteBranding(ctx context.Context) (siteBranding, error) {
+	m, err := a.readSettingsMap(ctx, "site_name", "site_tagline", "site_footer", "site_notice", "site_notice_format")
 	if err != nil {
-		return brand, err
+		return siteBranding{Name: "WishingSkin"}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return brand, err
-		}
-		switch key {
-		case "site_name":
-			if value != "" {
-				brand.Name = value
-			}
-		case "site_tagline":
-			brand.Tagline = value
-		case "site_footer":
-			brand.Footer = value
-		case "site_notice_format":
-			brand.NoticeFormat = value
-		case "site_notice":
-			brand.Notice = value
-		}
-	}
-	return brand, rows.Err()
+	return parseSiteBranding(m), nil
 }
 
 func (a *Server) updateSiteBranding(w http.ResponseWriter, r *http.Request) {

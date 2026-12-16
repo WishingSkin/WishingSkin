@@ -59,8 +59,8 @@ func TestSchema29PointCodeDDL(t *testing.T) {
 }
 
 func TestSchema30EmailChangeDDL(t *testing.T) {
-	if CurrentSchemaVersion != 30 {
-		t.Fatalf("schema version = %d, want 30", CurrentSchemaVersion)
+	if CurrentSchemaVersion < 30 {
+		t.Fatalf("schema version = %d, want >= 30", CurrentSchemaVersion)
 	}
 	for _, dialect := range []string{"mysql", "postgres"} {
 		source, err := migrationFiles.ReadFile("migrations/030_email_change_requests." + dialect + ".sql")
@@ -68,6 +68,32 @@ func TestSchema30EmailChangeDDL(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, fragment := range []string{"CREATE TABLE IF NOT EXISTS email_change_requests", "new_email_key VARCHAR(254)", "token_hash CHAR(64)", "email_change_requests_expiry_idx", "ON DELETE CASCADE"} {
+			if !strings.Contains(string(source), fragment) {
+				t.Errorf("%s is missing %q", dialect, fragment)
+			}
+		}
+	}
+}
+
+func TestSchema31SecuritySessionsPasskeysDDL(t *testing.T) {
+	if CurrentSchemaVersion != 31 {
+		t.Fatalf("schema version = %d, want 31", CurrentSchemaVersion)
+	}
+	for _, dialect := range []string{"mysql", "postgres"} {
+		source, err := migrationFiles.ReadFile("migrations/031_security_sessions_passkeys." + dialect + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []string{
+			"CREATE TABLE IF NOT EXISTS user_passkeys",
+			"CREATE TABLE IF NOT EXISTS user_security_preferences",
+			"CREATE TABLE IF NOT EXISTS auth_challenges",
+			"ALTER TABLE web_sessions ADD COLUMN login_method",
+			"ALTER TABLE game_tokens ADD COLUMN last_used_at",
+			"ALTER TABLE email_change_requests ADD COLUMN stage",
+			"CREATE INDEX texture_records_file_hash_idx ON texture_records(file_hash)",
+			"CREATE INDEX web_sessions_user_expires_idx ON web_sessions(user_id, expires_at)",
+		} {
 			if !strings.Contains(string(source), fragment) {
 				t.Errorf("%s is missing %q", dialect, fragment)
 			}
@@ -190,6 +216,9 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 	}
 	if migration == "030_email_change_requests" {
 		tables = []string{"email_change_requests"}
+	}
+	if migration == "031_security_sessions_passkeys" {
+		tables = []string{"user_passkeys", "user_security_preferences", "auth_challenges"}
 	}
 	if migration == "019_admin_event_changes" {
 		tables = []string{"admin_event_changes"}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -206,13 +207,28 @@ var allowedThemeTextureKeys = func() map[string]bool {
 	return m
 }()
 
-func (a *Server) themeAssets(ctx context.Context) (publicThemeAssets, error) {
+func parseThemeAssets(raw string, hasRaw bool) (publicThemeAssets, error) {
 	value := publicThemeAssets{Keys: []string{}}
-	_, err := a.readSetting(ctx, store.ThemeAssetsSetting, &value)
+	if !hasRaw {
+		return value, nil
+	}
+	err := json.Unmarshal([]byte(raw), &value)
 	if value.Version == "" || len(value.Keys) == 0 {
 		return publicThemeAssets{Keys: []string{}}, err
 	}
 	return value, err
+}
+
+func (a *Server) themeAssets(ctx context.Context) (publicThemeAssets, error) {
+	var raw string
+	err := a.s.DB.QueryRowContext(ctx, a.s.Bind("SELECT value FROM settings WHERE setting_key=?"), store.ThemeAssetsSetting).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return parseThemeAssets("", false)
+	}
+	if err != nil {
+		return publicThemeAssets{Keys: []string{}}, err
+	}
+	return parseThemeAssets(raw, true)
 }
 
 func summarizeThemeAssets(stored storedThemeAssets) publicThemeAssets {

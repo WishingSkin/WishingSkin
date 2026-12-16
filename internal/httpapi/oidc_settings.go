@@ -75,6 +75,22 @@ func (a *Server) oidcConfiguration(ctx context.Context) (OIDCSettings, error) {
 	return a.readOIDCConfiguration(ctx, a.s.DB)
 }
 
+func (a *Server) parseOIDCConfiguration(raw string, hasRaw bool) (OIDCSettings, error) {
+	value := a.cfg.OIDC
+	if value.Name == "" {
+		value.Name = "OIDC"
+	}
+	if !hasRaw {
+		return value, nil
+	}
+	var sealed string
+	if err := json.Unmarshal([]byte(raw), &sealed); err != nil {
+		return value, err
+	}
+	err := a.openOIDC(sealed, &value, "config")
+	return value, err
+}
+
 func (a *Server) readOIDCConfiguration(ctx context.Context, reader settingReader) (OIDCSettings, error) {
 	value := a.cfg.OIDC
 	if value.Name == "" {

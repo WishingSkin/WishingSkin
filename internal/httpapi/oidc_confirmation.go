@@ -248,12 +248,11 @@ func (a *Server) confirmOIDC(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil && flow.Purpose == oidcConfirmLoginPurpose {
-		var enabled bool
-		totpErr := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT enabled FROM user_totp WHERE user_id=?"), u.ID).Scan(&enabled)
-		if totpErr != nil && !errors.Is(totpErr, sql.ErrNoRows) {
+		twoFactorState, totpErr := a.loadTwoFactorState(r.Context(), tx, u.ID)
+		if totpErr != nil {
 			err = totpErr
 		}
-		if err == nil && enabled {
+		if err == nil && twoFactorState.EffectiveEnabled {
 			challenge, challengeErr := a.createOIDCTOTP(r.Context(), tx, u, flow)
 			if challengeErr == nil {
 				_, challengeErr = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM oidc_flows WHERE flow_hash=?"), tokenHash(token))
@@ -275,10 +274,10 @@ func (a *Server) confirmOIDC(w http.ResponseWriter, r *http.Request) {
 	if err == nil && flow.Purpose == oidcConfirmLoginPurpose {
 		session, err = secret()
 		if err == nil {
-			_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO web_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)"), tokenHash(session), u.ID, time.Now().Add(24*time.Hour).Unix())
-			if err == nil {
-				err = a.recordWebAuthTime(r.Context(), tx, session)
-			}
+			err = a.insertWebSession(r.Context(), tx, session, u.ID, r, "oidc")
+		}
+		if err == nil {
+			a.populateUserSecurityOnboarding(r.Context(), tx, &u)
 		}
 	}
 	if err == nil {

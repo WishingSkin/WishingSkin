@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WishingSkin/WishingSkin/internal/credential"
+	"github.com/WishingSkin/WishingSkin/internal/textureimport"
 	"github.com/WishingSkin/WishingSkin/internal/turnstile"
 )
 
@@ -32,6 +33,7 @@ func (a *Server) registerAccountAccess() {
 	a.mux.HandleFunc("POST /api/auth/reset", a.resetPassword)
 	a.mux.HandleFunc("GET /api/account/email-change", a.accountEmailChange)
 	a.mux.HandleFunc("POST /api/account/email-change", a.requestEmailChange)
+	a.mux.HandleFunc("POST /api/account/email-change/verify-old", a.verifyOldEmailChange)
 	a.mux.HandleFunc("DELETE /api/account/email-change", a.cancelEmailChange)
 	a.mux.HandleFunc("POST /api/auth/email-change/confirm", a.confirmEmailChange)
 	a.mux.HandleFunc("PATCH /api/admin/registration", a.setRegistration)
@@ -60,102 +62,232 @@ func (a *Server) registrationMode(ctx context.Context) (string, error) {
 	return mode, err
 }
 
+func (a *Server) readSettingsMap(ctx context.Context, keys ...string) (map[string]string, error) {
+	out := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return out, nil
+	}
+	placeholders := strings.Repeat("?,", len(keys)-1) + "?"
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		args[i] = k
+	}
+	rows, err := a.s.DB.QueryContext(ctx, a.s.Bind("SELECT setting_key,value FROM settings WHERE setting_key IN ("+placeholders+")"), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (a *Server) readPluginsEnabledMap(ctx context.Context, ids ...string) (map[string]bool, error) {
+	out := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	placeholders := strings.Repeat("?,", len(ids)-1) + "?"
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := a.s.DB.QueryContext(ctx, a.s.Bind("SELECT plugin_id,enabled FROM plugins WHERE plugin_id IN ("+placeholders+")"), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var enabled bool
+		if err := rows.Scan(&id, &enabled); err != nil {
+			return nil, err
+		}
+		out[id] = enabled
+	}
+	return out, rows.Err()
+}
+
+func parseEmailDomainList(raw string, hasRaw bool) ([]string, error) {
+	if !hasRaw {
+		return []string{}, nil
+	}
+	var domains []string
+	if err := json.Unmarshal([]byte(raw), &domains); err != nil {
+		return nil, err
+	}
+	return normalizeEmailDomains(domains)
+}
+
 func (a *Server) site(w http.ResponseWriter, r *http.Request) {
-	mode, err := a.registrationMode(r.Context())
+	ctx := r.Context()
+	m, err := a.readSettingsMap(ctx,
+		"registration_mode", "official_invitation", "manual_email_verification",
+		"site_name", "site_tagline", "site_footer", "site_notice", "site_notice_format",
+		"points_rules", "site_appearance", "homepage_blocks", "homepage_background",
+		"service_config", "registration_email_domains", "registration_blocked_domains",
+		"oidc_config", "oidc_providers", "random_user_ids", "content_policy",
+		"login_image", "theme_assets", "theme_font", "ygg_non_email_login", "character_limit",
+	)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
 	}
-	manualVerification, err := manualEmailVerification(r.Context(), a.s.DB)
-	if err != nil {
-		failure(w, 503, "暂时无法读取注册设置")
-		return
-	}
-	brand, err := a.siteBranding(r.Context())
+	pluginsMap, err := a.readPluginsEnabledMap(ctx, "wishingskin.invitations", "wishingskin.points", "wishingskin.oidc")
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
 	}
-	points, err := readPointRules(r.Context(), a.s.DB, false)
+
+	mode := m["registration_mode"]
+	if mode != "open" && mode != "invitation" {
+		mode = "closed"
+	} else {
+		invOptions := invitationOptions{Enabled: mode == "invitation", Required: mode == "invitation"}
+		if rawInv, ok := m["official_invitation"]; ok {
+			if err := json.Unmarshal([]byte(rawInv), &invOptions); err != nil {
+				failure(w, 503, "暂时无法读取站点设置")
+				return
+			}
+			if invEnabled, exists := pluginsMap["wishingskin.invitations"]; exists && !invEnabled {
+				invOptions = invitationOptions{}
+			}
+		}
+		mode = "open"
+		if invOptions.Enabled && invOptions.Required {
+			mode = "invitation"
+		}
+	}
+
+	manualVerification := m["manual_email_verification"] == "true"
+	brand := parseSiteBranding(m)
+
+	pointsEnabled, hasPointsRow := pluginsMap["wishingskin.points"]
+	if !hasPointsRow {
+		pointsEnabled = true
+	}
+	pointsRaw, hasPointsRaw := m["points_rules"]
+	points, err := parsePointRules(pointsRaw, hasPointsRaw, pointsEnabled)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
 	}
-	custom, err := a.appearance(r.Context())
+
+	appearanceRaw, hasAppearance := m["site_appearance"]
+	custom, err := parseAppearance(appearanceRaw, hasAppearance)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
 	}
-	homepage, err := a.homepage(r.Context())
+
+	homepageBlocksRaw, hasHomepageBlocks := m["homepage_blocks"]
+	homepageBgRaw, hasHomepageBg := m["homepage_background"]
+	homepage, err := parseHomepage(homepageBlocksRaw, hasHomepageBlocks, homepageBgRaw, hasHomepageBg)
 	if err != nil {
 		failure(w, 503, "暂时无法读取首页设置")
 		return
 	}
-	services, err := a.services(r.Context())
+
+	serviceRaw, hasService := m["service_config"]
+	svcSettings, svcSaved, err := a.parseServiceSettings(serviceRaw, hasService)
 	if err != nil {
 		failure(w, 503, "暂时无法读取服务设置")
 		return
 	}
-	domains, err := a.registrationEmailDomains(r.Context(), a.s.DB)
+	services := a.runtimeServicesFrom(svcSettings, svcSaved)
+
+	domainsRaw, hasDomains := m["registration_email_domains"]
+	domains, err := parseEmailDomainList(domainsRaw, hasDomains)
 	if err != nil {
 		failure(w, 503, "暂时无法读取注册设置")
 		return
 	}
-	blockedDomains, err := a.registrationBlockedEmailDomains(r.Context(), a.s.DB)
+	blockedRaw, hasBlocked := m["registration_blocked_domains"]
+	blockedDomains, err := parseEmailDomainList(blockedRaw, hasBlocked)
 	if err != nil {
 		failure(w, 503, "暂时无法读取注册设置")
 		return
 	}
-	oidcConfig, err := a.oidcSettings(r.Context())
+
+	oidcCfgRaw, hasOIDCCfg := m["oidc_config"]
+	oidcProvidersRaw, hasOIDCProviders := m["oidc_providers"]
+	oidcEnabled, hasOIDCRow := pluginsMap["wishingskin.oidc"]
+	providers, oidcConfig, err := a.parsePublicOIDCProviders(oidcCfgRaw, hasOIDCCfg, oidcProvidersRaw, hasOIDCProviders, hasOIDCRow, oidcEnabled)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
 	}
-	randomIDs, err := randomUserIDs(r.Context(), a.s.DB)
-	if err != nil {
-		failure(w, 503, "暂时无法读取注册设置")
-		return
-	}
-	content, err := readContentPolicy(r.Context(), a.s.DB)
+
+	randomIDs := m["random_user_ids"] == "true"
+
+	contentRaw, hasContent := m["content_policy"]
+	content, err := textureimport.ParseContentPolicy(contentRaw, hasContent)
 	if err != nil {
 		failure(w, 503, "暂时无法读取内容设置")
 		return
 	}
-	providers, err := a.publicOIDCProviders(r.Context())
-	if err != nil {
-		failure(w, 503, "暂时无法读取站点设置")
-		return
-	}
-	loginImage, err := a.loginImage(r.Context())
-	if err != nil {
-		failure(w, 503, "暂时无法读取登录页图片")
-		return
+
+	var loginImage string
+	if rawLoginImg, ok := m["login_image"]; ok {
+		if err := json.Unmarshal([]byte(rawLoginImg), &loginImage); err != nil {
+			failure(w, 503, "暂时无法读取登录页图片")
+			return
+		}
 	}
 	loginImageURL := ""
 	if loginImage != "" {
 		loginImageURL = "/api/login/image?v=" + tokenHash(loginImage)[:16]
 	}
-	assets, err := a.themeAssets(r.Context())
+
+	assetsRaw, hasAssets := m["theme_assets"]
+	assets, err := parseThemeAssets(assetsRaw, hasAssets)
 	if err != nil {
 		failure(w, 503, "暂时无法读取主题材质资源")
 		return
 	}
-	customFont, err := a.themeFont(r.Context())
+
+	fontRaw, hasFont := m["theme_font"]
+	customFont, err := parseThemeFont(fontRaw, hasFont)
 	if err != nil {
 		failure(w, 503, "暂时无法读取自定义字体")
 		return
 	}
-	nonEmailLogin, err := yggNonEmailLogin(r.Context(), a.s.DB)
-	if err != nil {
-		failure(w, 503, "暂时无法读取外置登录设置")
-		return
+
+	nonEmailLogin := m["ygg_non_email_login"] == "true"
+
+	defaultLimit := int64(1)
+	if rawLimit, ok := m["character_limit"]; ok {
+		parsed, pErr := parsePositiveLimit(rawLimit)
+		if pErr != nil {
+			failure(w, 503, "暂时无法读取站点设置")
+			return
+		}
+		defaultLimit = parsed
 	}
-	defaultLimit, err := characterLimit(r.Context(), a.s.DB, a.s.Bind)
-	if err != nil {
-		failure(w, 503, "暂时无法读取站点设置")
-		return
-	}
+
 	respond(w, 200, map[string]any{"contentPolicy": content, "appearance": custom, "themeAssets": assets, "themeFont": customFont, "homepage": publicHomepage(homepage), "loginImageUrl": loginImageURL, "oidcProviders": providers, "oidc": map[string]any{"enabled": oidcConfig.Enabled, "name": oidcConfig.Name}, "noticeFormat": brand.NoticeFormat, "noticeHtml": renderNotice(brand.Notice, brand.NoticeFormat), "name": brand.Name, "tagline": brand.Tagline, "footer": brand.Footer, "notice": brand.Notice, "registration": mode, "randomUserIds": randomIDs, "emailDomains": domains, "blockedEmailDomains": blockedDomains, "manualEmailVerification": manualVerification, "mailEnabled": services.Mail != nil, "turnstileSiteKey": services.SiteKey, "points": points, "yggNonEmailLogin": nonEmailLogin, "characterLimit": defaultLimit})
+}
+
+func parsePositiveLimit(raw string) (int64, error) {
+	var limit int64
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return 0, errors.New("invalid character limit")
+		}
+		if limit > (1<<62)/10 {
+			return 0, errors.New("invalid character limit")
+		}
+		limit = limit*10 + int64(r-'0')
+	}
+	if limit < 1 {
+		return 0, errors.New("invalid character limit")
+	}
+	return limit, nil
 }
 
 func validEmail(value string) bool {
@@ -442,6 +574,9 @@ func (a *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO account_states(user_id,email_verified,verification_required) VALUES(?,?,?)"), id, false, true)
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO user_security_preferences(user_id,two_factor_enabled,preferred_second_factor,security_onboarding_dismissed) VALUES(?,FALSE,'totp',FALSE)"), id)
 	}
 	if err == nil && body.OIDC {
 		err = a.stageOIDCSignupBinding(r.Context(), tx, id, signupCookie.Value, hash, signup)
@@ -806,7 +941,12 @@ func (a *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	var targetEmail string
+	var notifications []notificationDelivery
 	err = a.lockMailToken(r, tx, id, body.Token, "reset")
+	if err == nil {
+		err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT email FROM users WHERE id=?"), id).Scan(&targetEmail)
+	}
 	if err == nil {
 		err = a.dropOIDCSignupBinding(r.Context(), tx, id)
 	}
@@ -820,17 +960,25 @@ func (a *Server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		err = a.revokeAccountCredentials(r.Context(), tx, id)
 	}
 	if err == nil {
+		err = a.addNotification(r.Context(), tx, &notifications, id, "account.password_reset", "账号密码已重设", "你的账号密码已通过找回密码邮件重设，所有网页会话与游戏令牌已失效。", "/user/account/profile")
+	}
+	if err == nil {
 		err = tx.Commit()
 	}
 	if err != nil {
 		accountTokenError(w, err)
 		return
 	}
+	a.deliverNotifications(notifications)
+	a.deliverSecurityAlertEmail(targetEmail, "账号密码已通过找回密码重置", "你的账号密码刚刚通过找回密码链接完成重置，所有已有网页会话与游戏启动器令牌均已自动下线。\n\n若非本人操作，请立即检查原绑定邮箱安全状态并联系站点管理员。", "/login?mode=mail")
 	w.WriteHeader(204)
 }
 
 func (a *Server) revokeAccountCredentials(ctx context.Context, tx *sql.Tx, id int64) error {
-	for _, table := range []string{"web_sessions", "game_tokens", "account_tokens", "email_change_requests", "oauth_codes", "oauth_tokens", "oauth_refresh_tokens"} {
+	if _, err := tx.ExecContext(ctx, a.s.Bind("DELETE FROM web_session_auth WHERE token_hash IN (SELECT token_hash FROM web_sessions WHERE user_id=?)"), id); err != nil {
+		return err
+	}
+	for _, table := range []string{"web_sessions", "game_tokens", "account_tokens", "email_change_requests", "auth_challenges", "oauth_codes", "oauth_tokens", "oauth_refresh_tokens"} {
 		if _, err := tx.ExecContext(ctx, a.s.Bind("DELETE FROM "+table+" WHERE user_id=?"), id); err != nil {
 			return err
 		}

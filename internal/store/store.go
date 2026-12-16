@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -34,8 +35,23 @@ func Open(ctx context.Context, dialect, dsn string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s database: %w", dialect, err)
 	}
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
+	maxOpen := 25
+	if raw := strings.TrimSpace(os.Getenv("WS_DB_MAX_OPEN_CONNS")); raw != "" {
+		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+			maxOpen = min(100, max(5, parsed))
+		}
+	}
+	maxIdle := 10
+	if raw := strings.TrimSpace(os.Getenv("WS_DB_MAX_IDLE_CONNS")); raw != "" {
+		if parsed, parseErr := strconv.Atoi(raw); parseErr == nil {
+			maxIdle = max(1, parsed)
+		}
+	}
+	if maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	db.SetMaxOpenConns(maxOpen)
+	db.SetMaxIdleConns(maxIdle)
 	db.SetConnMaxLifetime(30 * time.Minute)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 	if err := db.PingContext(ctx); err != nil {

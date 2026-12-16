@@ -73,9 +73,12 @@ func (a *Server) putSetting(ctx context.Context, tx *sql.Tx, key string, value a
 	return err
 }
 
-func (a *Server) appearance(ctx context.Context) (appearance, error) {
+func parseAppearance(raw string, hasRaw bool) (appearance, error) {
 	value := appearance{Accent: "blue", DefaultTheme: "system", ThemePack: "default", SurfaceEffect: "solid", FontPreset: "system", FontScope: "headings"}
-	_, err := a.readSetting(ctx, "site_appearance", &value)
+	var err error
+	if hasRaw {
+		err = json.Unmarshal([]byte(raw), &value)
+	}
 	value.ThemePack = canonicalThemePack(value.ThemePack)
 	if !validThemePack(value.ThemePack) {
 		value.ThemePack = "default"
@@ -88,6 +91,19 @@ func (a *Server) appearance(ctx context.Context) (appearance, error) {
 	}
 	value.Advanced.localizeLegacyCopy()
 	return value, err
+}
+
+func (a *Server) appearance(ctx context.Context) (appearance, error) {
+	var raw string
+	err := a.s.DB.QueryRowContext(ctx, a.s.Bind("SELECT value FROM settings WHERE setting_key=?"), "site_appearance").Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return parseAppearance("", false)
+	}
+	if err != nil {
+		value, _ := parseAppearance("", false)
+		return value, err
+	}
+	return parseAppearance(raw, true)
 }
 
 // Images are decoded, bounded and re-encoded; arbitrary SVG, URLs and metadata never reach the page.

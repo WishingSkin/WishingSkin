@@ -117,7 +117,11 @@ func (a *Server) callDynamic(ctx context.Context, id string, request sdk.Runtime
 
 func (a *Server) callDynamicLocked(ctx context.Context, item runtimeplugin.Installed, request sdk.RuntimeRequest) (json.RawMessage, error) {
 	id := item.Package.Manifest.ID
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	timeout := 30 * time.Second
+	if request.Kind == "route" {
+		timeout = 90 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var database interface {
 		settingReader
@@ -307,6 +311,7 @@ func (a *Server) dynamicRoute(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]any{"error": "插件暂时不可用", "staleRuntime": true})
 		return
 	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
 	data, err := a.callDynamicLocked(r.Context(), item, sdk.RuntimeRequest{Kind: "route", Method: r.Method, Path: route.Path, Query: r.URL.RawQuery, Body: body, Principal: principal})
 	if errors.Is(err, errPluginUnavailable) {
 		http.NotFound(w, r)

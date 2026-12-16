@@ -510,6 +510,16 @@ func (a *Server) updateAdminUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.deliverNotifications(notifications)
+	if !emailSame {
+		a.deliverSecurityAlertEmail(currentEmail, "账号绑定邮箱已被管理员更改", fmt.Sprintf("站点管理员已将你的账号绑定邮箱由 %s 更改为 %s。\n\n若你未提出此申请或有疑问，请联系站点管理员。", currentEmail, *body.NewEmail), "/user/account/profile")
+	}
+	if body.NewPassword != nil {
+		targetEmail := currentEmail
+		if !emailSame && body.NewEmail != nil {
+			targetEmail = *body.NewEmail
+		}
+		a.deliverSecurityAlertEmail(targetEmail, "账号密码已被管理员重置", "站点管理员已重置你的账号密码，所有网页会话与游戏令牌已下线。\n\n请向管理员获取或尽快登录并修改密码。", "/login")
+	}
 	w.WriteHeader(204)
 }
 

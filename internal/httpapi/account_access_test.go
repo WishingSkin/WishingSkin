@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -17,11 +18,15 @@ import (
 )
 
 type capturedMail struct{ To, Purpose, Link string }
+type capturedAlert struct{ To, Title, Body, Link string }
 type testMailbox struct {
 	mu       sync.Mutex
 	messages []capturedMail
+	alerts   []capturedAlert
 	fail     bool
 }
+
+var sixDigitCodeRe = regexp.MustCompile(`\b\d{6}\b`)
 
 func (m *testMailbox) Send(_ context.Context, to, purpose, link string) error {
 	m.mu.Lock()
@@ -32,10 +37,32 @@ func (m *testMailbox) Send(_ context.Context, to, purpose, link string) error {
 	m.messages = append(m.messages, capturedMail{to, purpose, link})
 	return nil
 }
+func (m *testMailbox) SendNotification(_ context.Context, to, title, body, link string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fail {
+		return errors.New("synthetic mail rejection")
+	}
+	m.alerts = append(m.alerts, capturedAlert{to, title, body, link})
+	return nil
+}
 func (m *testMailbox) token() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return strings.Split(m.messages[len(m.messages)-1].Link, "=")[1]
+}
+func (m *testMailbox) lastAlertCode() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.alerts) == 0 {
+		return ""
+	}
+	return sixDigitCodeRe.FindString(m.alerts[len(m.alerts)-1].Body)
+}
+func (m *testMailbox) alertCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.alerts)
 }
 
 type testChallenge struct{}

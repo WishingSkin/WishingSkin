@@ -47,6 +47,23 @@ func (a *Server) lockWebAccount(ctx context.Context, tx *sql.Tx, user int64, tok
 	return a.lockWebSession(ctx, tx, user, token)
 }
 
+func parsePointRules(raw string, hasRaw bool, moduleEnabled bool) (pointRules, error) {
+	var rules pointRules
+	if !hasRaw {
+		return rules, sql.ErrNoRows
+	}
+	err := json.Unmarshal([]byte(raw), &rules)
+	if err == nil {
+		if !moduleEnabled {
+			rules.Enabled = false
+		}
+		if !validPointRules(rules) {
+			err = errors.New("invalid points rules")
+		}
+	}
+	return rules, err
+}
+
 func readPointRules(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, locked bool) (pointRules, error) {
@@ -55,27 +72,18 @@ func readPointRules(ctx context.Context, q interface {
 		query += " FOR UPDATE"
 	}
 	var raw string
-	var rules pointRules
 	err := q.QueryRowContext(ctx, query).Scan(&raw)
-	if err == nil {
-		err = json.Unmarshal([]byte(raw), &rules)
+	if err != nil {
+		return pointRules{}, err
 	}
-	if err == nil {
-		var moduleEnabled bool
-		moduleErr := q.QueryRowContext(ctx, "SELECT enabled FROM plugins WHERE plugin_id='wishingskin.points'").Scan(&moduleEnabled)
-		if errors.Is(moduleErr, sql.ErrNoRows) {
-			moduleEnabled = true
-		} else if moduleErr != nil {
-			return rules, moduleErr
-		}
-		if !moduleEnabled {
-			rules.Enabled = false
-		}
+	var moduleEnabled bool
+	moduleErr := q.QueryRowContext(ctx, "SELECT enabled FROM plugins WHERE plugin_id='wishingskin.points'").Scan(&moduleEnabled)
+	if errors.Is(moduleErr, sql.ErrNoRows) {
+		moduleEnabled = true
+	} else if moduleErr != nil {
+		return pointRules{}, moduleErr
 	}
-	if err == nil && !validPointRules(rules) {
-		err = errors.New("invalid points rules")
-	}
-	return rules, err
+	return parsePointRules(raw, true, moduleEnabled)
 }
 
 func validPointRules(rules pointRules) bool {

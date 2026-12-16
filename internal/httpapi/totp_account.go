@@ -195,6 +195,12 @@ func (a *Server) enableTOTP(w http.ResponseWriter, r *http.Request) {
 		codes, err = a.newRecoveryCodes(r.Context(), tx, u.ID)
 	}
 	if err == nil {
+		err = a.applySecurityPrefAfterTOTPEnable(r.Context(), tx, u.ID)
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM web_session_auth WHERE token_hash<>? AND token_hash IN (SELECT token_hash FROM web_sessions WHERE user_id=?)"), tokenHash(token), u.ID)
+	}
+	if err == nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM web_sessions WHERE user_id=? AND token_hash<>?"), u.ID, tokenHash(token))
 	}
 	if err == nil {
@@ -272,6 +278,7 @@ func (a *Server) changeTOTP(w http.ResponseWriter, r *http.Request, regenerate b
 		return
 	}
 	var codes []string
+	var notifications []notificationDelivery
 	action := "account.totp.disable"
 	if regenerate {
 		action = "account.totp.recovery"
@@ -280,6 +287,12 @@ func (a *Server) changeTOTP(w http.ResponseWriter, r *http.Request, regenerate b
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM user_totp_recovery WHERE user_id=?"), u.ID)
 		if err == nil {
 			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM user_totp WHERE user_id=?"), u.ID)
+		}
+		if err == nil {
+			err = a.reconcileSecurityPrefAfterCredentialRemoval(r.Context(), tx, u.ID)
+		}
+		if err == nil {
+			err = a.addNotification(r.Context(), tx, &notifications, u.ID, "account.totp.disable", "TOTP 验证器已移除", "你的账号已移除 TOTP 验证器保护。若非本人操作，请立即修改密码并检查安全设置。", "/user/account/profile")
 		}
 	}
 	if err == nil {
@@ -291,6 +304,10 @@ func (a *Server) changeTOTP(w http.ResponseWriter, r *http.Request, regenerate b
 	if err != nil {
 		failure(w, 503, "暂时无法修改双重验证")
 		return
+	}
+	if !regenerate {
+		a.deliverNotifications(notifications)
+		a.deliverSecurityAlertEmail(u.Email, "TOTP 验证器已移除提醒", "你的账号刚移除了 TOTP 双重验证器。\n\n若非本人操作，请立即修改密码并检查已绑定的设备会话与 Passkey。", "/user/account/profile")
 	}
 	respond(w, 200, totpStatus{Enabled: regenerate, Configured: regenerate, RecoveryCodes: codes})
 }

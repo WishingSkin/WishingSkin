@@ -30,17 +30,17 @@
 
 ---
 
-WishingSkin 是一个面向自托管服主与社区的开源 Minecraft 皮肤站。单个二进制文件即可提供网页端、皮肤与披风管理、Yggdrasil（authlib-injector）认证、CustomSkinLoader 兼容接口、官方/社区插件运行以及完整的备份恢复工具，支持 MySQL 8 与 PostgreSQL（当前数据库 schema 30）。
+WishingSkin 是一个面向自托管服主与社区的开源 Minecraft 皮肤站。单个二进制文件即可提供网页端、皮肤与披风管理、Yggdrasil（authlib-injector）认证、CustomSkinLoader 兼容接口、官方/社区插件运行以及完整的备份恢复工具，支持 MySQL 8 与 PostgreSQL（当前数据库 schema 31）。
 
 ## 核心特性
 
 - **角色与外观管理**：支持多角色、稳定 UUID（改名不变）、可配置的高清材质上传策略（管理员可调皮肤 `64–1024 px`、披风 `64–1024 px` 与文件大小 `1–8 MiB`，上传支持拖拽与本地预检）、静态模型缩略图与增强 3D 预览（待机/行走/奔跑动作、外层饰品开关、披风/鞘翅切换、2× 立绘导出 PNG）、标准/纤细手臂覆盖与个人衣柜；支持全站默认与单用户独立角色上限覆盖。
 - **社区互动与榜单**：支持公开材质点赞、近期热门 / 最新上传 / 点赞最多 / 收藏最多榜单、公开材质独立可分享详情链接（`/library/{id}`）、首页热门材质橱窗，以及顶栏个人通知收件箱（覆盖审核、举报、下架、积分与账号变更，可选邮件通知）；支持按账号与全站配置材质存储配额（含用量进度条与后台热调整）。
-- **游戏接入**：内置 Yggdrasil 外置登录（支持 `authlib-injector` 一键拖拽启动器接入链接及可选开启角色名/非邮箱登录 `feature.non_email_login`，兼容 PCL2、HMCL、BakaXL 与 Prism Launcher），同时提供 CustomSkinLoader 配置导出与传统链接模板。
-- **账号与安全**：本地邮箱验证、找回与自助更换绑定邮箱（当前密码校验 + 新邮箱 30 分钟确认链接，确认后自动撤销旧会话与游戏令牌）、管理员审核激活、邮箱域名白黑名单、Cloudflare Turnstile、TOTP 两步验证与一次性恢复码、可切换递增或 10 位随机用户 ID；邮件样式支持顶部宽幅 Banner、Logo 置于品牌名前方排版与多场景模板定制；后台支持直接修改用户邮箱、调整单用户积分余额/角色上限并重置密码（自动撤销所有会话与游戏令牌）；工作台内置未保存编辑离开/弹窗误关保护与统一一键复制操作。
+- **游戏接入**：内置 Yggdrasil 外置登录（支持 `authlib-injector` 一键拖拽启动器接入链接及可选开启角色名/非邮箱登录 `feature.non_email_login`，兼容 PCL2、HMCL、BakaXL 与 Prism Launcher），并在「游戏接入」提供服务端联机接入辅助（`authlib-injector` 官方与 BMCLAPI 镜像下载命令、预取元数据参数及 Paper / Fabric / Velocity / BungeeCord 启动命令生成器），同时支持 CustomSkinLoader 配置导出与传统链接模板。
+- **账号与安全**：本地邮箱验证、找回与两阶段自助更换绑定邮箱（先校验原绑定邮箱 6 位安全验证码，若原邮箱无法接收则支持已启用的 TOTP 或 Passkey 替代校验，再向新邮箱发送 30 分钟确认链接；更换邮箱、修改/重置密码及管理员改邮改密均自动向原绑定邮箱发送安全告警，并撤销全部网页会话与游戏令牌）；可选开启 Passkey（WebAuthn）无密码登录与两步验证、TOTP 两步验证与一次性恢复码、可自主开关 2FA 并选择优先方式（`totp` / `passkey`）、新注册用户可选安全引导横幅、活跃网页会话与启动器游戏令牌设备管理、可切换递增或 10 位随机用户 ID；邮件样式支持顶部宽幅 Banner、Logo 置于品牌名前方排版与多场景模板定制。
 - **主题与个性化**：内置默认 + 13 套主题（含 8 套 Minecraft 地上/地下成对群系实景壁纸与全群系原版像素粒子）、支持上传 `client.jar`/材质包服务端白名单提取、内置开源像素字体与自定义 WOFF2 / 外链 CSS 字体、半透明/毛玻璃实时调节、中英文文案覆写、多区块首页及历史公告管理。
 - **插件与第三方集成**：内置邀请码（支持默认单次永久及自定义限时/限次模式、按可用状态导出）、积分与活动积分码（每日签到、扣费配置及限时/限次积分码批量生成、导出与用户兑换）、正版 Minecraft Java 验证绑定（Microsoft / Xbox Live / Minecraft 权益校验，不修改既有角色 UUID）、多 OIDC 登录、本站 OAuth2/OIDC 授权服务（支持应用权限白名单及只读资源 API Scope）、AuthMe/HTTP 外部账号连接与 S3 兼容对象存储；支持 Go SDK 源码插件和 Plugin Runtime v2 动态可执行插件（官方 Ed25519 签名、同步审核钩子、Host API、用户端工具工作区与官方静态市场源）。
-- **运维与迁移**：管理后台运行概览与字段级操作审计、单二进制 CLI 批量材质导入（`import-textures`，支持 `--dry-run` 试跑、配额与审核遵循）、每日定时备份、完整性校验与隔离恢复、公开材质签名 CDN、孤立文件回收，以及从固定版本 Blessing Skin 6.0.2 迁入账号、角色 UUID、材质与衣柜数据。
+- **运维与迁移**：管理后台运行概览与字段级操作审计、单二进制 CLI 批量材质导入（`import-textures`，支持 `--dry-run` 试跑、配额与审核遵循）、每日定时备份、完整性校验、异地 S3 备份同步（支持复用对象存储或自定义 S3、加密 `.tar.gz.wsenc` 归档、`decrypt-backup` 离线解密及 `backup.completed` / `backup.failed` Webhook）、隔离恢复、公开材质签名 CDN、孤立文件回收，以及从固定版本 Blessing Skin 6.0.2 迁入账号、角色 UUID、材质与衣柜数据。
 
 ## 官方插件生态
 
@@ -50,11 +50,12 @@ WishingSkin 通过 Plugin Runtime v2 支持动态可执行插件，自 `v0.3.0` 
 | --- | --- | --- | --- |
 | `wishingskin.moderation` | 合规校验与内容审核 | `0.1.0` | 敏感词、RE2 正则、空白/纯色图检测与外部审核 Webhook |
 | `wishingskin.skin-overlays` | 皮肤装扮叠层 | `0.1.0` | 在现有皮肤上叠加透明装饰层，一键预览、合成与穿戴 |
-| `wishingskin.skin-editor` | 在线皮肤编辑器 | `0.1.0` | 带 UV 分区标注、对称绘制与实时预览的 64×64 像素工作台 |
+| `wishingskin.skin-editor` | 在线皮肤编辑器 | `0.1.0` | 带 UV 分区标注、64×32 披风画布、框选 AI 局部重绘、聚类提色与动作预览工作台 |
 | `wishingskin.skin-tools` | 皮肤格式与调色工具 | `0.1.0` | 64×32 升级、Steve/Alex 手臂转换、HSL 调色与杂点清理 |
-| `wishingskin.render-card` | 角色渲染与玩家名片 | `0.1.0` | 角色头像、全身渲染图与可嵌入 README / 论坛的 SVG 名片 |
+| `wishingskin.render-card` | 角色渲染与玩家名片 | `0.1.0` | 角色头像、全身渲染图、SVG 名片与透明背景角色海报导出 |
 | `wishingskin.server-sync` | 社群与游戏服务器联动 | `0.1.0` | 推送站内事件至 Discord / KOOK / 通用 Webhook 并提供查询接口 |
-| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.1` | 多协议 LLM/图像模型适配、BYOK 自带密钥、文本 D2-Strict 像素精绘与图像 B2-v2 投影 |
+| `wishingskin.cape-studio` | 披风与鞘翅工坊 | `0.1.0` | 原版旗帜 `/give` 转披风、渐变 Bayer 抖动与像素徽章披风/鞘翅制作 |
+| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.1` | 多协议 LLM/图像与 BYOK 模型列表拉取、皮肤与披风/鞘翅生成、多草案择一投影 |
 
 ## 快速开始
 

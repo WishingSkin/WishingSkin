@@ -11,6 +11,8 @@ type table struct {
 // dependency order used by restore. Credentials are deliberately absent.
 var tables = []table{
 	{"users", "id,email,email_key,nickname,password_hash,password_method,password_salt,score,permission,banned,character_limit", "issssssiibI", "id"},
+	{"user_passkeys", "credential_id,user_id,name,public_key_cose,alg,sign_count,transports,backup_eligible,backup_state,created_at,last_used_at", "sissiisbbii", "credential_id"},
+	{"user_security_preferences", "user_id,two_factor_enabled,preferred_second_factor,security_onboarding_dismissed", "ibsb", "user_id"},
 	{"user_notifications", "notification_id,user_id,kind,title,body,link,read_at,created_at", "sissssii", "notification_id"},
 	{"minecraft_verifications", "user_id,mc_uuid,mc_name,ms_subject,verified_at", "isssi", "user_id"},
 	{"textures", "hash,name,kind,model,is_public,deleted", "ssssbb", "hash"},
@@ -42,7 +44,7 @@ var tables = []table{
 	{"legacy_reports", "id,tid,uploader,reporter,reason,status,report_at", "iiiisiS", "id"},
 }
 
-var credentialTables = []string{"web_sessions", "ygg_join_sessions", "game_tokens", "account_tokens", "email_change_requests", "invitation_codes", "point_code_redemptions", "point_codes", "oidc_flows", "minecraft_flows", "oauth_codes", "oauth_tokens", "oauth_code_metadata", "oauth_refresh_tokens", "oauth_access_families", "oauth_refresh_metadata", "web_session_auth", "webhook_deliveries", "plugin_event_deliveries"}
+var credentialTables = []string{"web_sessions", "ygg_join_sessions", "game_tokens", "account_tokens", "email_change_requests", "auth_challenges", "invitation_codes", "point_code_redemptions", "point_codes", "oidc_flows", "minecraft_flows", "oauth_codes", "oauth_tokens", "oauth_code_metadata", "oauth_refresh_tokens", "oauth_access_families", "oauth_refresh_metadata", "web_session_auth", "webhook_deliveries", "plugin_event_deliveries"}
 
 func (t table) insert() string {
 	return "INSERT INTO " + t.name + "(" + t.columns + ") VALUES(" + strings.TrimSuffix(strings.Repeat("?,", len(t.types)), ",") + ")"

@@ -105,8 +105,12 @@ func (a *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE users SET password_hash=?,password_method='ARGON2ID',password_salt='' WHERE id=?"), updated, u.ID)
 	}
+	var notifications []notificationDelivery
 	if err == nil {
 		err = a.revokeAccountCredentials(r.Context(), tx, u.ID)
+	}
+	if err == nil {
+		err = a.addNotification(r.Context(), tx, &notifications, u.ID, "account.password_changed", "登录密码已修改", "你的账号密码已修改，所有网页会话与游戏令牌已失效。", "/user/account/profile")
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -115,6 +119,8 @@ func (a *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法修改密码")
 		return
 	}
+	a.deliverNotifications(notifications)
+	a.deliverSecurityAlertEmail(u.Email, "账号密码已修改安全提醒", "你的账号密码刚刚已在工作台修改，所有网页会话与游戏启动器令牌均已自动下线。\n\n若非本人操作，请立即通过登录页「找回密码」功能重设密码，或联系站点管理员处理。", "/login?mode=mail")
 	http.SetCookie(w, &http.Cookie{Name: "ws_session", Path: "/", HttpOnly: true, Secure: strings.HasPrefix(a.cfg.PublicURL, "https://"), SameSite: http.SameSiteLaxMode, MaxAge: -1})
 	w.WriteHeader(http.StatusNoContent)
 }

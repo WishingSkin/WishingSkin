@@ -59,8 +59,11 @@ func run() error {
 	if command == "export-bs" {
 		return exportBS()
 	}
+	if command == "decrypt-backup" {
+		return decryptBackupArchive()
+	}
 	if command != "serve" && command != "migrate" && command != "import-bs" && command != "create-admin" && command != "backup" && command != "restore" && command != "import-textures" {
-		return fmt.Errorf("unknown command: %s (serve, migrate, export-bs, preflight, import-bs, import-textures, create-admin, backup, restore)", command)
+		return fmt.Errorf("unknown command: %s (serve, migrate, export-bs, preflight, import-bs, import-textures, create-admin, backup, restore, decrypt-backup)", command)
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -139,7 +142,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	apiConfig := httpapi.Config{PluginDir: cfg.PluginDir, OfficialPluginPublicKeys: cfg.OfficialPluginPublicKeys, CommunityPlugins: communityPlugins(), PublicURL: cfg.PublicURL, TextureDir: cfg.TextureDir, Version: buildVersion, Assets: assets, TurnstileSiteKey: cfg.TurnstileSiteKey, TrustedProxies: cfg.TrustedProxies}
+	apiConfig := httpapi.Config{PluginDir: cfg.PluginDir, OfficialPluginPublicKeys: cfg.OfficialPluginPublicKeys, CommunityPlugins: communityPlugins(), PublicURL: cfg.PublicURL, TextureDir: cfg.TextureDir, Version: buildVersion, Assets: assets, TurnstileSiteKey: cfg.TurnstileSiteKey, TrustedProxies: cfg.TrustedProxies, MigrationCacheTTL: 3 * time.Second}
 	apiConfig.TextureAccountLimitBytes = cfg.TextureAccountLimitBytes
 	apiConfig.TextureSiteLimitBytes = cfg.TextureSiteLimitBytes
 	keyPath := os.Getenv("WS_SETTINGS_KEY_FILE")
@@ -148,7 +151,7 @@ func run() error {
 	}
 	// A restored encrypted configuration must never silently generate a replacement key.
 	var encryptedCount int
-	if err := db.DB.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM settings WHERE setting_key IN ('service_config','oidc_config','oidc_providers','object_storage_config','external_connectors','oauth_signing_key','minecraft_verify_config')) + (SELECT COUNT(*) FROM webhook_subscriptions) + (SELECT COUNT(*) FROM plugins WHERE settings_json<>'{}')").Scan(&encryptedCount); err != nil {
+	if err := db.DB.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM settings WHERE setting_key IN ('service_config','oidc_config','oidc_providers','object_storage_config','backup_offsite_config','external_connectors','oauth_signing_key','minecraft_verify_config')) + (SELECT COUNT(*) FROM webhook_subscriptions) + (SELECT COUNT(*) FROM plugins WHERE settings_json<>'{}')").Scan(&encryptedCount); err != nil {
 		return fmt.Errorf("cannot inspect service settings")
 	}
 	if encryptedCount > 0 {
@@ -295,4 +298,32 @@ func exportBS() error {
 		return err
 	}
 	return closeErr
+}
+
+func decryptBackupArchive() error {
+	flags := flag.NewFlagSet("decrypt-backup", flag.ContinueOnError)
+	input := flags.String("input", "", "encrypted or plain backup archive path")
+	output := flags.String("output", "", "destination directory for unpacked backup")
+	passEnv := flags.String("passphrase-env", "WS_BACKUP_PASSPHRASE", "environment variable containing archive passphrase")
+	passFile := flags.String("passphrase-file", "", "file containing archive passphrase")
+	if err := flags.Parse(os.Args[2:]); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*input) == "" || strings.TrimSpace(*output) == "" || flags.NArg() != 0 {
+		return fmt.Errorf("--input and --output are required")
+	}
+	passphrase := ""
+	if strings.TrimSpace(*passFile) != "" {
+		raw, err := os.ReadFile(*passFile)
+		if err != nil {
+			return fmt.Errorf("read passphrase file: %w", err)
+		}
+		passphrase = strings.TrimRight(string(raw), "\r\n")
+	} else if strings.TrimSpace(*passEnv) != "" {
+		passphrase = os.Getenv(*passEnv)
+	}
+	if err := backup.UnpackArchive(*input, *output, passphrase); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"output": *output, "status": "unpacked"})
 }

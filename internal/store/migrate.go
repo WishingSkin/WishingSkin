@@ -14,12 +14,12 @@ import (
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-const schemaVersion = 30
+const schemaVersion = 31
 
 // CurrentSchemaVersion identifies the schema understood by offline backups.
 const CurrentSchemaVersion = schemaVersion
 
-var schemaMigrations = []string{"001_initial", "002_ygg_sessions", "003_texture_records", "004_wardrobe", "005_account_access", "006_admin_events", "007_reports", "008_points", "009_legacy_reports", "010_user_profiles", "011_site_notices", "012_plugins", "013_invitation_export", "014_homepage_blocks", "015_oidc", "016_totp", "017_account_integrations", "018_content_review", "019_admin_event_changes", "020_extensions", "021_oauth_extensions", "022_account_verification", "023_theme_assets", "024_storage_integrity", "025_texture_likes", "026_user_limits_and_texture_dates", "027_characters_user_index", "028_notifications_and_minecraft_verification", "029_p2_scopes_and_point_codes", "030_email_change_requests"}
+var schemaMigrations = []string{"001_initial", "002_ygg_sessions", "003_texture_records", "004_wardrobe", "005_account_access", "006_admin_events", "007_reports", "008_points", "009_legacy_reports", "010_user_profiles", "011_site_notices", "012_plugins", "013_invitation_export", "014_homepage_blocks", "015_oidc", "016_totp", "017_account_integrations", "018_content_review", "019_admin_event_changes", "020_extensions", "021_oauth_extensions", "022_account_verification", "023_theme_assets", "024_storage_integrity", "025_texture_likes", "026_user_limits_and_texture_dates", "027_characters_user_index", "028_notifications_and_minecraft_verification", "029_p2_scopes_and_point_codes", "030_email_change_requests", "031_security_sessions_passkeys"}
 
 func migrationSQL(source string) string {
 	lines := slices.DeleteFunc(strings.Split(source, "\n"), func(line string) bool {
@@ -84,13 +84,17 @@ func (s *Store) Migrate(ctx context.Context) (err error) {
 					continue
 				}
 			}
-			if next == 26 {
-				exists, err := s.migration26DDLExists(ctx, conn, statement)
-				if err != nil {
-					return fmt.Errorf("inspect schema migration 26: %w", err)
-				}
-				if exists {
-					continue
+			if next == 26 || next == 31 {
+				if next == 31 && strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS ") {
+					// Table creation is already idempotent via IF NOT EXISTS.
+				} else {
+					exists, err := s.migration26DDLExists(ctx, conn, statement)
+					if err != nil {
+						return fmt.Errorf("inspect schema migration %d: %w", next, err)
+					}
+					if exists {
+						continue
+					}
 				}
 			}
 			if next == 29 && s.Dialect == "mysql" && strings.HasPrefix(statement, "ALTER TABLE oauth_clients ADD COLUMN allowed_scopes ") {

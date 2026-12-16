@@ -27,8 +27,12 @@ type backupEntry struct {
 
 func (a *Server) registerBackupManagement() {
 	a.mux.HandleFunc("GET /api/admin/backups", a.listBackups)
+	a.mux.HandleFunc("GET /api/admin/backups/offsite", a.adminBackupOffsite)
+	a.mux.HandleFunc("PATCH /api/admin/backups/offsite", a.updateBackupOffsite)
+	a.mux.HandleFunc("POST /api/admin/backups/offsite/test", a.testBackupOffsite)
 	a.mux.HandleFunc("POST /api/admin/backups/{id}/verify", a.verifyBackup)
 	a.mux.HandleFunc("POST /api/admin/backups/{id}/restore-plan", a.backupRestorePlan)
+	a.mux.HandleFunc("POST /api/admin/backups/{id}/sync-offsite", a.syncBackupOffsiteEntry)
 }
 func (a *Server) backupDirectory(ctx context.Context) (string, error) {
 	var schedule backupSchedule

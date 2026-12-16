@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -20,10 +22,25 @@ type publicThemeFont struct {
 	URL string `json:"url,omitempty"`
 }
 
-func (a *Server) themeFont(ctx context.Context) (publicThemeFont, error) {
+func parseThemeFont(raw string, hasRaw bool) (publicThemeFont, error) {
 	var value store.ThemeFontMetadata
-	_, err := a.readSetting(ctx, store.ThemeFontSetting, &value)
+	var err error
+	if hasRaw {
+		err = json.Unmarshal([]byte(raw), &value)
+	}
 	return summarizeThemeFont(value), err
+}
+
+func (a *Server) themeFont(ctx context.Context) (publicThemeFont, error) {
+	var raw string
+	err := a.s.DB.QueryRowContext(ctx, a.s.Bind("SELECT value FROM settings WHERE setting_key=?"), store.ThemeFontSetting).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return parseThemeFont("", false)
+	}
+	if err != nil {
+		return publicThemeFont{}, err
+	}
+	return parseThemeFont(raw, true)
 }
 
 func summarizeThemeFont(stored store.ThemeFontMetadata) publicThemeFont {

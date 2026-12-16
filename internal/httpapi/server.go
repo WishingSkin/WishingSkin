@@ -48,6 +48,7 @@ type Config struct {
 	TurnstileSecret                                 string
 	OIDC                                            OIDCSettings
 	CommunityPlugins                                []sdk.Plugin
+	MigrationCacheTTL                               time.Duration
 }
 type Server struct {
 	communityRuntime   communityRuntime
@@ -87,22 +88,26 @@ type Server struct {
 	plugins            *pluginregistry.Registry
 	pluginEvents       *pluginregistry.EventBus
 	dynamicCalls       sync.Map
-	storageMu          sync.Mutex
-	storageConfigHash  string
-	remoteStorage      blob.BlobStore
-	oidcMu             sync.Mutex
-	oidcProvider       *oidc.Provider
-	oidcConfigHash     string
+	storageMu            sync.Mutex
+	storageConfigHash    string
+	remoteStorage        blob.BlobStore
+	offsiteStoreOverride blob.BlobStore
+	oidcMu              sync.Mutex
+	oidcProvider        *oidc.Provider
+	oidcConfigHash      string
+	migrationMu         sync.RWMutex
+	migrationReadyUntil time.Time
 }
 type User struct {
-	ID             int64  `json:"id"`
-	Email          string `json:"email"`
-	Nickname       string `json:"nickname"`
-	IsAdmin        bool   `json:"isAdmin"`
-	EmailVerified  bool   `json:"emailVerified"`
-	LegacyAccount  bool   `json:"legacyAccount"`
-	credentialHash string
-	sessionToken   string
+	ID                       int64  `json:"id"`
+	Email                    string `json:"email"`
+	Nickname                 string `json:"nickname"`
+	IsAdmin                  bool   `json:"isAdmin"`
+	EmailVerified            bool   `json:"emailVerified"`
+	LegacyAccount            bool   `json:"legacyAccount"`
+	SecurityOnboardingNeeded bool   `json:"securityOnboardingNeeded,omitempty"`
+	credentialHash           string
+	sessionToken             string
 }
 type Character struct {
 	ID       int64  `json:"id"`
@@ -166,6 +171,9 @@ func New(s *store.Store, cfg Config) (*Server, error) {
 	a.mux.HandleFunc("GET /api/notices", a.notices)
 	a.mux.HandleFunc("DELETE /api/admin/notices/{id}", a.deleteNotice)
 	a.registerAccountAccess()
+	a.registerPasskeys()
+	a.registerSecurityPreferences()
+	a.registerSessions()
 	a.totpNow = time.Now
 	a.totpLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 20, window: 5 * time.Minute}
 	a.pointRedeemLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 10, window: 15 * time.Minute}
@@ -302,9 +310,8 @@ func (a *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/oauth/") || strings.HasPrefix(r.URL.Path, "/cdn/") || strings.HasPrefix(r.URL.Path, "/textures/") || strings.HasPrefix(r.URL.Path, "/csl/") || strings.HasPrefix(r.URL.Path, "/skin/") || strings.HasPrefix(r.URL.Path, "/cape/") || strings.HasPrefix(r.URL.Path, "/raw/") || strings.HasSuffix(r.URL.Path, ".json") {
-		var status string
-		err := a.s.DB.QueryRowContext(r.Context(), "SELECT status FROM migration_state WHERE id=1").Scan(&status)
-		if (err != nil && !errors.Is(err, sql.ErrNoRows)) || status == "pending" {
+		pending, err := a.isMigrationPending(r.Context())
+		if err != nil || pending {
 			if strings.HasPrefix(r.URL.Path, "/api/yggdrasil") {
 				yfail(w, 503, "ServiceUnavailableException", "Migration pending")
 			} else {
@@ -314,6 +321,35 @@ func (a *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mux.ServeHTTP(w, r)
+}
+
+func (a *Server) isMigrationPending(ctx context.Context) (bool, error) {
+	if a.cfg.MigrationCacheTTL > 0 {
+		a.migrationMu.RLock()
+		until := a.migrationReadyUntil
+		a.migrationMu.RUnlock()
+		if time.Now().Before(until) {
+			return false, nil
+		}
+	}
+	var status string
+	err := a.s.DB.QueryRowContext(ctx, "SELECT status FROM migration_state WHERE id=1").Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		status = ""
+		err = nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if status == "pending" {
+		return true, nil
+	}
+	if a.cfg.MigrationCacheTTL > 0 {
+		a.migrationMu.Lock()
+		a.migrationReadyUntil = time.Now().Add(a.cfg.MigrationCacheTTL)
+		a.migrationMu.Unlock()
+	}
+	return false, nil
 }
 
 func respond(w http.ResponseWriter, status int, v any) {
@@ -544,37 +580,77 @@ func (a *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	err = a.lockAuthenticatedUser(r.Context(), tx, u)
+	var twoFactorState userTwoFactorState
 	if err == nil {
-		var totpEnabled bool
-		err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT enabled FROM user_totp WHERE user_id=?"), u.ID).Scan(&totpEnabled)
-		if errors.Is(err, sql.ErrNoRows) {
-			err = nil
-		} else if err == nil && totpEnabled {
-			if !a.totpLimit.allow(r) || !a.totpLimit.allowKey("account:"+strconv.FormatInt(u.ID, 10)) {
-				w.Header().Set("Retry-After", "300")
-				respond(w, 429, map[string]any{"error": "验证尝试过于频繁，请五分钟后重试", "totpRequired": true, "captchaRequired": false})
+		twoFactorState, err = a.loadTwoFactorState(r.Context(), tx, u.ID)
+	}
+	if err != nil {
+		a.authError(w, err)
+		return
+	}
+	if twoFactorState.EffectiveEnabled {
+		if !a.totpLimit.allow(r) || !a.totpLimit.allowKey("account:"+strconv.FormatInt(u.ID, 10)) {
+			w.Header().Set("Retry-After", "300")
+			respond(w, 429, map[string]any{
+				"error":                 "验证尝试过于频繁，请五分钟后重试",
+				"twoFactorRequired":     true,
+				"totpRequired":          twoFactorState.TOTPEnabled,
+				"passkeyRequired":       twoFactorState.PasskeyCount > 0,
+				"preferredSecondFactor": twoFactorState.EffectivePreferred,
+				"captchaRequired":       false,
+			})
+			return
+		}
+		if strings.TrimSpace(body.TOTPCode) != "" && twoFactorState.TOTPEnabled {
+			if err := a.consumeTOTP(r.Context(), tx, u.ID, body.TOTPCode); err != nil {
+				if errors.Is(err, errTOTPRequired) || errors.Is(err, errTOTP) {
+					respond(w, 401, map[string]any{
+						"error":             "验证码或恢复码无效，请重试",
+						"twoFactorRequired": true,
+						"totpRequired":      true,
+						"captchaRequired":   false,
+					})
+					return
+				}
+				a.authError(w, err)
 				return
 			}
+		} else {
+			challengeToken, cErr := a.storeAuthChallengeTx(r.Context(), tx, purposeLogin2FA, u.ID, login2FAPayload{
+				UserID:         u.ID,
+				CredentialHash: u.credentialHash,
+			}, passkeyChallengeTTL)
+			if cErr != nil {
+				a.authError(w, cErr)
+				return
+			}
+			if cErr := tx.Commit(); cErr != nil {
+				a.authError(w, cErr)
+				return
+			}
+			methods := []string{}
+			if twoFactorState.PasskeyCount > 0 {
+				methods = append(methods, "passkey")
+			}
+			if twoFactorState.TOTPEnabled {
+				methods = append(methods, "totp")
+			}
+			respond(w, 401, map[string]any{
+				"error":                 "此账号已开启双重验证，请完成验证",
+				"twoFactorRequired":     true,
+				"totpRequired":          twoFactorState.TOTPEnabled,
+				"passkeyRequired":       twoFactorState.PasskeyCount > 0,
+				"preferredSecondFactor": twoFactorState.EffectivePreferred,
+				"availableMethods":      methods,
+				"challengeToken":        challengeToken,
+				"captchaRequired":       false,
+			})
+			return
 		}
 	}
+	err = a.insertWebSession(r.Context(), tx, token, u.ID, r, "password")
 	if err == nil {
-		err = a.consumeTOTP(r.Context(), tx, u.ID, body.TOTPCode)
-	}
-	if errors.Is(err, errTOTPRequired) {
-		respond(w, 401, map[string]any{"error": "此账号已开启双重验证，请输入验证码或恢复码", "totpRequired": true, "captchaRequired": false})
-		return
-	}
-	if errors.Is(err, errTOTP) {
-		respond(w, 401, map[string]any{"error": "验证码或恢复码无效，请重试", "totpRequired": true, "captchaRequired": false})
-		return
-	}
-	if err == nil {
-		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO web_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)"), tokenHash(token), u.ID, time.Now().Add(24*time.Hour).Unix())
-		if err == nil {
-			err = a.recordWebAuthTime(r.Context(), tx, token)
-		}
-	}
-	if err == nil {
+		a.populateUserSecurityOnboarding(r.Context(), tx, &u)
 		err = tx.Commit()
 	}
 	if err != nil {
@@ -630,9 +706,14 @@ func (a *Server) current(r *http.Request) (User, string, error) {
 	}
 	var u User
 	var permission int
-	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind("SELECT u.id,u.email,u.nickname,u.permission,COALESCE(a.email_verified,FALSE),a.user_id IS NULL FROM web_sessions s JOIN users u ON u.id=s.user_id LEFT JOIN account_states a ON a.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.banned=? AND (a.user_id IS NULL OR a.email_verified=TRUE OR a.verification_required=FALSE)"), tokenHash(c.Value), time.Now().Unix(), false).Scan(&u.ID, &u.Email, &u.Nickname, &permission, &u.EmailVerified, &u.LegacyAccount)
+	var lastSeen int64
+	hash := tokenHash(c.Value)
+	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind("SELECT u.id,u.email,u.nickname,u.permission,COALESCE(a.email_verified,FALSE),a.user_id IS NULL,s.last_seen_at FROM web_sessions s JOIN users u ON u.id=s.user_id LEFT JOIN account_states a ON a.user_id=u.id WHERE s.token_hash=? AND s.expires_at>? AND u.banned=? AND (a.user_id IS NULL OR a.email_verified=TRUE OR a.verification_required=FALSE)"), hash, time.Now().Unix(), false).Scan(&u.ID, &u.Email, &u.Nickname, &permission, &u.EmailVerified, &u.LegacyAccount, &lastSeen)
 	u.IsAdmin = permission >= 2
 	u.sessionToken = c.Value
+	if err == nil {
+		a.touchWebSession(r.Context(), hash, lastSeen)
+	}
 	return u, c.Value, err
 }
 
@@ -661,6 +742,7 @@ func (a *Server) me(w http.ResponseWriter, r *http.Request) {
 		sessionError(w, err)
 		return
 	}
+	a.populateUserSecurityOnboarding(r.Context(), a.s.DB, &u)
 	respond(w, 200, map[string]any{"user": u, "csrfToken": csrf(t)})
 }
 func (a *Server) logout(w http.ResponseWriter, r *http.Request) {
@@ -673,7 +755,9 @@ func (a *Server) logout(w http.ResponseWriter, r *http.Request) {
 		failure(w, 403, "请求校验失败")
 		return
 	}
-	if _, err = a.s.DB.ExecContext(r.Context(), a.s.Bind("DELETE FROM web_sessions WHERE token_hash=?"), tokenHash(token)); err != nil {
+	hash := tokenHash(token)
+	_, _ = a.s.DB.ExecContext(r.Context(), a.s.Bind("DELETE FROM web_session_auth WHERE token_hash=?"), hash)
+	if _, err = a.s.DB.ExecContext(r.Context(), a.s.Bind("DELETE FROM web_sessions WHERE token_hash=?"), hash); err != nil {
 		failure(w, 503, "暂时无法退出")
 		return
 	}

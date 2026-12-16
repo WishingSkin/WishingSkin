@@ -67,6 +67,35 @@ func (s *S3) Put(ctx context.Context, key, contentType string, r io.Reader) erro
 	_, err = s.client.PutObject(ctx, s.bucket, s.prefix+key, bytes.NewReader(data), int64(len(data)), minio.PutObjectOptions{ContentType: contentType, DisableMultipart: true})
 	return err
 }
+
+func (s *S3) PutFile(ctx context.Context, key, contentType, filePath string) error {
+	_, err := s.client.FPutObject(ctx, s.bucket, s.prefix+key, filePath, minio.PutObjectOptions{ContentType: contentType})
+	return err
+}
+
+func (s *S3) ListPrefix(ctx context.Context, subPrefix string, limit int) ([]blob.ObjectInfo, error) {
+	if limit < 1 {
+		limit = 1000
+	}
+	listCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	fullPrefix := s.prefix + strings.TrimLeft(subPrefix, "/")
+	items := []blob.ObjectInfo{}
+	for item := range s.client.ListObjects(listCtx, s.bucket, minio.ListObjectsOptions{Prefix: fullPrefix, Recursive: true, MaxKeys: min(limit, 1000)}) {
+		if item.Err != nil {
+			return items, item.Err
+		}
+		items = append(items, blob.ObjectInfo{
+			Key:        strings.TrimPrefix(item.Key, s.prefix),
+			Bytes:      item.Size,
+			ModifiedAt: item.LastModified,
+		})
+		if len(items) >= limit {
+			break
+		}
+	}
+	return items, ctx.Err()
+}
 func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	object, err := s.client.GetObject(ctx, s.bucket, s.prefix+key, minio.GetObjectOptions{})
 	if err != nil {

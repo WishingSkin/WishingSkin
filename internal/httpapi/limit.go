@@ -13,27 +13,43 @@ type bucket struct {
 	count int
 }
 type limiter struct {
-	mu      sync.Mutex
-	entries map[string]bucket
-	now     func() time.Time
-	max     int
-	window  time.Duration
+	mu        sync.Mutex
+	entries   map[string]bucket
+	now       func() time.Time
+	max       int
+	window    time.Duration
+	lastSweep time.Time
 }
 
 func (l *limiter) allow(r *http.Request) bool {
 	return l.allowKey("ip:" + connectionIP(r))
 }
 
-func (l *limiter) allowKey(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	window, maximum := l.limits()
+func (l *limiter) sweepExpiredLocked(now time.Time, window time.Duration) {
+	sweepInterval := max(window/4, time.Second)
+	if !l.lastSweep.IsZero() && now.Sub(l.lastSweep) >= 0 && now.Sub(l.lastSweep) < sweepInterval {
+		return
+	}
 	for key, b := range l.entries {
 		if now.Sub(b.start) >= window {
 			delete(l.entries, key)
 		}
 	}
+	l.lastSweep = now
+}
+
+func (l *limiter) allowKey(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.entries == nil {
+		l.entries = map[string]bucket{}
+	}
+	now := l.now()
+	window, maximum := l.limits()
+	if b, exists := l.entries[key]; exists && now.Sub(b.start) >= window {
+		delete(l.entries, key)
+	}
+	l.sweepExpiredLocked(now, window)
 	b, exists := l.entries[key]
 	if !exists && len(l.entries) >= 4096 {
 		return false
@@ -63,13 +79,15 @@ func (l *limiter) limits() (time.Duration, int) {
 func (l *limiter) retryAfter(key string) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.entries == nil {
+		return 0
+	}
 	window, maximum := l.limits()
 	now := l.now()
-	for key, b := range l.entries {
-		if now.Sub(b.start) >= window {
-			delete(l.entries, key)
-		}
+	if b, exists := l.entries[key]; exists && now.Sub(b.start) >= window {
+		delete(l.entries, key)
 	}
+	l.sweepExpiredLocked(now, window)
 	b, exists := l.entries[key]
 	if !exists && len(l.entries) >= 4096 {
 		return window

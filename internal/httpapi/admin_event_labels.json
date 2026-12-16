@@ -255,6 +255,42 @@
     "notice.delete": {
       "zh-CN": "删除历史公告",
       "en": "Delete notice"
+    },
+    "account.passkey.add": {
+      "zh-CN": "添加 Passkey 通行密钥",
+      "en": "Add passkey"
+    },
+    "account.passkey.delete": {
+      "zh-CN": "移除 Passkey 通行密钥",
+      "en": "Remove passkey"
+    },
+    "account.security.update": {
+      "zh-CN": "更新登录双重验证偏好",
+      "en": "Update two-factor security preferences"
+    },
+    "account.session.revoke": {
+      "zh-CN": "撤销单个网页设备会话",
+      "en": "Revoke web session"
+    },
+    "account.sessions.revoke_other": {
+      "zh-CN": "下线其他全部网页设备",
+      "en": "Revoke other web sessions"
+    },
+    "account.game_token.revoke": {
+      "zh-CN": "吊销单个游戏令牌",
+      "en": "Revoke game token"
+    },
+    "account.game_tokens.revoke_all": {
+      "zh-CN": "吊销全部游戏令牌",
+      "en": "Revoke all game tokens"
+    },
+    "backup.offsite.sync": {
+      "zh-CN": "同步备份至异地存储",
+      "en": "Sync backup to offsite storage"
+    },
+    "settings.backup_offsite": {
+      "zh-CN": "修改异地备份同步设置",
+      "en": "Update offsite backup sync settings"
     }
   },
   "targets": {

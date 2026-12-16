@@ -39,16 +39,19 @@ type operationStatus struct {
 	Destination     string `json:"destination,omitempty"`
 	Message         string `json:"message,omitempty"`
 	ScheduledSlot   string `json:"scheduledSlot,omitempty"`
+	OffsiteState    string `json:"offsiteState,omitempty"`
+	OffsiteKey      string `json:"offsiteKey,omitempty"`
 }
 type orphanFile struct {
 	Hash  string `json:"hash"`
 	Bytes int64  `json:"bytes"`
 }
 type operationsRuntime struct {
-	mu      sync.Mutex
-	ctx     context.Context
-	running bool
-	jobs    sync.WaitGroup
+	mu            sync.Mutex
+	ctx           context.Context
+	running       bool
+	jobs          sync.WaitGroup
+	lastCleanupAt time.Time
 }
 
 func (a *Server) registerOperations() {
@@ -204,22 +207,45 @@ func (a *Server) orphanFiles(ctx context.Context) ([]orphanFile, error) {
 	items := []orphanFile{}
 	for {
 		entries, e := dir.ReadDir(256)
+		candidates := make([]orphanFile, 0, len(entries))
+		args := make([]any, 0, len(entries))
 		for _, entry := range entries {
 			if !validHash.MatchString(entry.Name()) || entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}
-			info, e := entry.Info()
-			if e != nil || !info.Mode().IsRegular() || info.ModTime().After(time.Now().Add(-time.Hour)) {
+			info, infoErr := entry.Info()
+			if infoErr != nil || !info.Mode().IsRegular() || info.ModTime().After(time.Now().Add(-time.Hour)) {
 				continue
 			}
-			var count int
-			if err = a.s.DB.QueryRowContext(ctx, a.s.Bind("SELECT COUNT(*) FROM textures WHERE hash=?"), entry.Name()).Scan(&count); err != nil {
-				return nil, err
+			candidates = append(candidates, orphanFile{entry.Name(), info.Size()})
+			args = append(args, entry.Name())
+		}
+		if len(args) > 0 {
+			placeholders := strings.Repeat("?,", len(args)-1) + "?"
+			rows, qErr := a.s.DB.QueryContext(ctx, a.s.Bind("SELECT hash FROM textures WHERE hash IN ("+placeholders+")"), args...)
+			if qErr != nil {
+				return nil, qErr
 			}
-			if count == 0 {
-				items = append(items, orphanFile{entry.Name(), info.Size()})
-				if len(items) >= 1000 {
-					return items, nil
+			referenced := make(map[string]bool, len(args))
+			for rows.Next() {
+				var hash string
+				if sErr := rows.Scan(&hash); sErr != nil {
+					rows.Close()
+					return nil, sErr
+				}
+				referenced[hash] = true
+			}
+			rErr := rows.Err()
+			rows.Close()
+			if rErr != nil {
+				return nil, rErr
+			}
+			for _, candidate := range candidates {
+				if !referenced[candidate.Hash] {
+					items = append(items, candidate)
+					if len(items) >= 1000 {
+						return items, nil
+					}
 				}
 			}
 		}
@@ -411,9 +437,21 @@ func (a *Server) launchOperation(ctx context.Context, kind string, hashes []stri
 			if err == nil && job.UnverifiedFiles == 0 && schedule.Keep > 0 {
 				err = a.pruneBackups(jobCtx, schedule, job.Destination)
 			}
+			if err == nil {
+				offsiteCfg, _, cfgErr := a.backupOffsiteSettings(jobCtx)
+				if cfgErr == nil && offsiteCfg.Enabled {
+					key, _, syncErr := a.syncBackupOffsite(jobCtx, job.Destination)
+					if syncErr != nil {
+						job.OffsiteState = "failed"
+					} else {
+						job.OffsiteState = "synced"
+						job.OffsiteKey = key
+					}
+				}
+			}
 		}
 		job.State = "completed"
-		if job.Failed > 0 {
+		if job.Failed > 0 || job.OffsiteState == "failed" {
 			job.State = "completed_with_errors"
 		}
 		if err != nil {
@@ -424,6 +462,9 @@ func (a *Server) launchOperation(ctx context.Context, kind string, hashes []stri
 		saveCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
 		_ = a.persistOperation(saveCtx, job)
+		if kind == "backup" {
+			a.emitBackupWebhookEvent(saveCtx, job)
+		}
 	})
 	return job, nil
 }
@@ -590,7 +631,48 @@ func (a *Server) RunBackground(ctx context.Context) {
 			a.runScheduledBackup(ctx, now)
 			a.runCommunityTasks(ctx, now)
 			a.runExtensionDeliveries(ctx, now)
+			a.runHourlyEphemeralCleanup(ctx, now)
 		}
+	}
+}
+
+func (a *Server) runHourlyEphemeralCleanup(ctx context.Context, now time.Time) {
+	a.ops.mu.Lock()
+	due := a.ops.lastCleanupAt.IsZero() || now.Sub(a.ops.lastCleanupAt) >= time.Hour
+	if due {
+		a.ops.lastCleanupAt = now
+	}
+	a.ops.mu.Unlock()
+	if !due {
+		return
+	}
+	release, err := a.s.LeasePluginTask(ctx, "wishingskin.core", "cleanup")
+	if err != nil {
+		return
+	}
+	defer release()
+	a.pruneExpiredEphemeralData(ctx, now)
+}
+
+func (a *Server) pruneExpiredEphemeralData(ctx context.Context, now time.Time) {
+	cutoff := now.Unix()
+	cleanCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, _ = a.s.DB.ExecContext(cleanCtx, a.s.Bind("DELETE FROM web_session_auth WHERE token_hash IN (SELECT token_hash FROM web_sessions WHERE expires_at<=?)"), cutoff)
+	for _, table := range []string{
+		"web_sessions",
+		"game_tokens",
+		"ygg_join_sessions",
+		"account_tokens",
+		"email_change_requests",
+		"auth_challenges",
+		"oidc_flows",
+		"minecraft_flows",
+	} {
+		if cleanCtx.Err() != nil {
+			return
+		}
+		_, _ = a.s.DB.ExecContext(cleanCtx, a.s.Bind("DELETE FROM "+table+" WHERE expires_at<=?"), cutoff)
 	}
 }
 

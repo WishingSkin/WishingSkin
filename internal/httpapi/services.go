@@ -46,7 +46,7 @@ func (a *Server) serviceSettings(ctx context.Context) (serviceSettings, bool, er
 	return a.readServiceSettings(ctx, a.s.DB)
 }
 
-func (a *Server) readServiceSettings(ctx context.Context, reader settingReader) (serviceSettings, bool, error) {
+func (a *Server) parseServiceSettings(sealed string, saved bool) (serviceSettings, bool, error) {
 	value := serviceSettings{TLSMode: "starttls"}
 	if a.cfg.SMTP != nil {
 		s := a.cfg.SMTP
@@ -60,13 +60,8 @@ func (a *Server) readServiceSettings(ctx context.Context, reader settingReader) 
 	value.TurnstileEnabled = a.cfg.Challenge != nil
 	value.SiteKey = a.cfg.TurnstileSiteKey
 	value.Secret = a.cfg.TurnstileSecret
-	var sealed string
-	err := reader.QueryRowContext(ctx, "SELECT value FROM settings WHERE setting_key='service_config'").Scan(&sealed)
-	if errors.Is(err, sql.ErrNoRows) {
+	if !saved {
 		return value, false, nil
-	}
-	if err != nil {
-		return value, false, err
 	}
 	blob, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil {
@@ -87,13 +82,23 @@ func (a *Server) readServiceSettings(ctx context.Context, reader settingReader) 
 	err = json.Unmarshal(plain, &value)
 	return value, true, err
 }
-func (a *Server) services(ctx context.Context) (runtimeServices, error) {
-	value, saved, err := a.serviceSettings(ctx)
-	if err != nil {
-		return runtimeServices{}, err
+
+func (a *Server) readServiceSettings(ctx context.Context, reader settingReader) (serviceSettings, bool, error) {
+	var sealed string
+	err := reader.QueryRowContext(ctx, "SELECT value FROM settings WHERE setting_key='service_config'").Scan(&sealed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return a.parseServiceSettings("", false)
 	}
+	if err != nil {
+		value, _, _ := a.parseServiceSettings("", false)
+		return value, false, err
+	}
+	return a.parseServiceSettings(sealed, true)
+}
+
+func (a *Server) runtimeServicesFrom(value serviceSettings, saved bool) runtimeServices {
 	if !saved {
-		return runtimeServices{a.emailSender(a.cfg.MailSender), a.cfg.Challenge, a.cfg.TurnstileSiteKey}, nil
+		return runtimeServices{a.emailSender(a.cfg.MailSender), a.cfg.Challenge, a.cfg.TurnstileSiteKey}
 	}
 	result := runtimeServices{}
 	if value.SMTPEnabled {
@@ -104,7 +109,15 @@ func (a *Server) services(ctx context.Context) (runtimeServices, error) {
 		result.Challenge = &turnstile.Client{Secret: value.Secret, Hostname: origin.Hostname()}
 		result.SiteKey = value.SiteKey
 	}
-	return result, nil
+	return result
+}
+
+func (a *Server) services(ctx context.Context) (runtimeServices, error) {
+	value, saved, err := a.serviceSettings(ctx)
+	if err != nil {
+		return runtimeServices{}, err
+	}
+	return a.runtimeServicesFrom(value, saved), nil
 }
 func serviceView(value serviceSettings, saved bool) map[string]any {
 	return map[string]any{"smtpEnabled": value.SMTPEnabled, "notificationEmailEnabled": value.NotificationEmailEnabled, "address": value.Address, "from": value.From, "username": value.Username, "tlsMode": value.TLSMode, "testRecipient": value.TestRecipient, "passwordConfigured": value.Password != "", "turnstileEnabled": value.TurnstileEnabled, "siteKey": value.SiteKey, "secretConfigured": value.Secret != "", "source": map[bool]string{true: "database", false: "environment"}[saved]}

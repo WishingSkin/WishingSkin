@@ -90,8 +90,12 @@ func TestIntegrationConfigUsesPublicOriginBothDatabases(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || data["authlibInjector"] != "http://example.test/api/yggdrasil/" || data["cslRoot"] != "http://example.test/csl/" || bytes.Contains(w.Body.Bytes(), []byte("forged.test")) {
 				t.Fatal("generated config trusted request host", err)
 			}
-			if len(data) != 5 || bytes.Contains(w.Body.Bytes(), []byte("password")) {
+			if len(data) != 6 || bytes.Contains(w.Body.Bytes(), []byte("password")) || bytes.Contains(w.Body.Bytes(), []byte("PRIVATE KEY")) {
 				t.Fatal("unsafe configuration projection")
+			}
+			srvInt, ok := data["serverIntegration"].(map[string]any)
+			if !ok || srvInt["yggdrasilUrl"] != "http://example.test/api/yggdrasil/" {
+				t.Fatalf("unexpected serverIntegration: %+v", data["serverIntegration"])
 			}
 		})
 	}

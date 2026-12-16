@@ -16,6 +16,11 @@
 -javaagent:/path/to/authlib-injector.jar=https://skin.example.com/api/yggdrasil/
 ```
 
+工作台「账号 → 游戏接入」与 `GET /api/integration` 响应中的 `serverIntegration` 字段内置了 **服务端联机接入辅助**：
+
+- 提供 `authlib-injector` 官方站点（`authlib-injector.yushi.moe`）、GitHub Releases 与 BMCLAPI 镜像 `latest.json` 一键拉取命令。
+- 内置 Paper、Fabric、Velocity 与 BungeeCord 服务端启动命令生成器，支持自定义内存、JAR 路径与是否附加 `-Dauthlibinjector.yggdrasil.prefetched=<Base64>` 预取签名元数据参数，避免服务端启动时重复请求 Yggdrasil 根接口。
+
 注入器下载与适配说明参考 [authlib-injector](https://github.com/yushijinhun/authlib-injector)。
 
 ### CustomSkinLoader 与传统材质接口

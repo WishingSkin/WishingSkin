@@ -6,7 +6,7 @@ import { onMounted, onBeforeUnmount, ref } from 'vue'
 import { t } from '../i18n'
 import { oneTimeSecretModalConfirm } from '../unsavedGuard'
 const props = defineProps<{ csrfToken: string }>()
-const emit = defineEmits<{ expired: [] }>()
+const emit = defineEmits<{ expired: []; updated: [] }>()
 const enabled = ref(false), loaded = ref(false), busy = ref(false)
 const password = ref(''), code = ref(''), secret = ref(''), error = feedbackRef('error'), message = feedbackRef('success')
 const qrCode = ref('')
@@ -24,7 +24,7 @@ async function submit(action: 'setup' | 'enable' | 'disable' | 'recovery') {
     if (r.status === 401) { emit('expired'); return }
     const data = await r.json(); if (!r.ok) { error.value = data.error || '暂时无法修改双重验证'; return }
     if (action === 'setup') { secret.value = data.secret; qrCode.value = data.qrCode || '' }
-    else { enabled.value = data.enabled; secret.value = ''; qrCode.value = ''; recovery.value = data.recoveryCodes || []; message.value = action === 'disable' ? '双重验证已停用。' : '双重验证设置已保存。' }
+    else { enabled.value = data.enabled; secret.value = ''; qrCode.value = ''; recovery.value = data.recoveryCodes || []; message.value = action === 'disable' ? '双重验证已停用。' : '双重验证设置已保存。'; emit('updated') }
     code.value = ''; password.value = ''
   } catch { error.value = '无法确认操作结果，请重新检查设置。' }
   finally { busy.value = false }

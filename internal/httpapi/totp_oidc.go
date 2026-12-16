@@ -80,6 +80,14 @@ func (a *Server) completeOIDCTOTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
+		var state userTwoFactorState
+		state, err = a.loadTwoFactorState(r.Context(), tx, u.ID)
+		if err == nil && !state.TOTPEnabled {
+			respond(w, 400, map[string]any{"error": "当前账号未启用 TOTP 验证器，请使用 Passkey 完成验证", "passkeyRequired": state.PasskeyCount > 0})
+			return
+		}
+	}
+	if err == nil {
 		err = a.consumeTOTP(r.Context(), tx, u.ID, body.Code)
 	}
 	if errors.Is(err, errTOTP) || errors.Is(err, errTOTPRequired) {
@@ -96,12 +104,10 @@ func (a *Server) completeOIDCTOTP(w http.ResponseWriter, r *http.Request) {
 	}
 	session, err := secret()
 	if err == nil {
-		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO web_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)"), tokenHash(session), u.ID, time.Now().Add(24*time.Hour).Unix())
-		if err == nil {
-			err = a.recordWebAuthTime(r.Context(), tx, session)
-		}
+		err = a.insertWebSession(r.Context(), tx, session, u.ID, r, "oidc")
 	}
 	if err == nil {
+		a.populateUserSecurityOnboarding(r.Context(), tx, &u)
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM oidc_flows WHERE flow_hash=?"), tokenHash(cookie.Value))
 	}
 	if err == nil {

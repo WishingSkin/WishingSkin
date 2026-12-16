@@ -1,6 +1,6 @@
 # 架构与数据模型
 
-WishingSkin 采用 Go 模块化单体后端与 Vue 3 / TypeScript / Vite 前端。构建后的前端静态资源直接嵌入 Go 二进制，由同一个 HTTP 服务统一提供网页、管理 API、材质分发与 Yggdrasil 认证接口。数据库支持 MySQL 8 与 PostgreSQL，当前 schema 版本为 29。
+WishingSkin 采用 Go 模块化单体后端与 Vue 3 / TypeScript / Vite 前端。构建后的前端静态资源直接嵌入 Go 二进制，由同一个 HTTP 服务统一提供网页、管理 API、材质分发与 Yggdrasil 认证接口。数据库支持 MySQL 8 与 PostgreSQL，当前 schema 版本为 31。
 
 ## 代码模块
 
@@ -36,7 +36,7 @@ WishingSkin 采用 Go 模块化单体后端与 Vue 3 / TypeScript / Vite 前端�
 
 ## 认证与插件体系
 
-- **登录边界**：网页登录使用本站账号密码（可选开启 TOTP）；OIDC 按 `issuer + subject` 绑定，不按同邮箱自动合并，未绑定新身份须遵守本站注册规则。Minecraft 客户端始终使用本站密码走 Yggdrasil 认证，TOTP 和 OIDC 不会替代游戏密码。
+- **登录边界**：网页登录支持邮箱密码、可选 TOTP 与 Passkey（WebAuthn ES256/RS256/EdDSA）无密码登录及两步验证，登录态与启动器令牌均记录设备元数据并可逐端撤销；OIDC 按 `issuer + subject` 绑定，不按同邮箱自动合并，未绑定新身份须遵守本站注册规则。Minecraft 客户端始终使用本站密码走 Yggdrasil 认证，TOTP、Passkey 与 OIDC 不会替代游戏密码。
 - **授权与外部连接**：内置 OAuth2/OIDC 授权服务支持授权码 + PKCE S256、应用 `allowed_scopes` 权限白名单、RS256 ID Token、Refresh Token 轮换、撤销、内省及窄范围 Bearer 只读资源端点（详见[授权服务](oauth-provider.md)）；AuthMe 与 HTTP 连接器仅用于主动验证并绑定外部身份，不以源站密码直接登录本站；官方 `wishingskin.minecraft` 插件将正版 Minecraft Java 验证映射独立保存在 `minecraft_verifications`，不修改站内角色 UUID。
 - **积分与活动积分码**：`wishingskin.points` 将账本流水记入 `point_entries`，活动积分码密文与防重领状态分别存于 `point_codes` 与 `point_code_redemptions`；单用户对同一积分码至多兑换一次。
 - **插件模型**：

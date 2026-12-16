@@ -1,6 +1,6 @@
 # 备份与恢复
 
-WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 30），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
+WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 31），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
 
 ## 备份包含与排除的内容
 
@@ -8,14 +8,14 @@ WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL 
 
 备份目录由完成清单 `manifest.json`、各业务表 JSONL、`textures/` 以及动态插件 `plugins/` 组成，完整保留：
 
-- 账号、密码哈希与盐、邮箱验证状态、加密的 TOTP 密钥与恢复码摘要、OIDC / 外部身份绑定、正版 Minecraft 验证绑定（`minecraft_verifications`）、OAuth2 客户端与权限范围（`allowed_scopes`）、个人资料与头像设置。
+- 账号、密码哈希与盐、邮箱验证状态、加密的 TOTP 密钥与恢复码摘要、Passkey 公钥凭证（`user_passkeys`）、用户安全与 2FA 偏好（`user_security_preferences`）、OIDC / 外部身份绑定、正版 Minecraft 验证绑定（`minecraft_verifications`）、OAuth2 客户端与权限范围（`allowed_scopes`）、个人资料与头像设置。
 - 角色 UUID 与外观绑定、材质记录与物理文件（含已下架文件）、审核元数据、个人衣柜与别名、个人通知收件箱记录（`user_notifications`），以及材质点赞记录（`texture_likes`）。
 - 站点设置（含品牌、Logo、主题包、导入的方块/粒子贴图、自定义字体、首页区块与背景、公告格式、官方模块配置与 Yggdrasil 签名私钥）、迁移状态、管理审计及字段级变更详情、举报记录、积分余额与流水，以及从 BS 迁入的只读 `legacy_reports` 历史。
 - 大整数统一以十进制字符串编码，防止精度丢失；`NULL` 原样保留。每张表记录行数和 SHA-256，每份受引用材质记录大小和独立 SHA-256（孤立文件、临时文件与旧迁移清单不复制）。
 
 ### 不保存在备份中的数据
 
-- **短期会话与凭据**：网页会话、游戏令牌、进服记录、邮件验证/找回链接、更换绑定邮箱待确认申请（`email_change_requests`）、邀请码、活动积分码与兑换记录（`point_codes`、`point_code_redemptions`）、OIDC/OAuth2/正版验证短期流程状态（`minecraft_flows`）及待投递扩展事件均不备份，恢复后全部失效（用户重新登录、重新发起改绑或重新发放激活码即可，原库凭据不会被导出撤销）。
+- **短期会话与凭据**：网页会话、游戏令牌、进服记录、邮件验证/找回链接、更换绑定邮箱待确认申请（`email_change_requests`）、短期 WebAuthn/安全校验挑战（`auth_challenges`）、邀请码、活动积分码与兑换记录（`point_codes`、`point_code_redemptions`）、OIDC/OAuth2/正版验证短期流程状态（`minecraft_flows`）及待投递扩展事件均不备份，恢复后全部失效（用户重新登录、重新发起改绑或重新发放激活码即可，原库凭据不会被导出撤销）。
 - **环境配置与设置密钥**：`WS_PUBLIC_URL`、数据库连接和代理配置来自环境变量，需另行记录。**32 字节设置密钥**（默认位于 `<WS_TEXTURE_DIR>/.settings.key`，或由 `WS_SETTINGS_KEY_FILE` 指定）**不会进入业务备份，必须单独安全备份并严格控制访问权限**。
 - **迁移状态约束**：存在 `pending` 迁移任务时会阻止备份；`partial` 状态原样保留。
 
@@ -106,7 +106,15 @@ ReadWritePaths=/var/lib/wishingskin/textures /var/backups/wishingskin
 - 每个本地日期最多自动尝试一次（手动备份不消耗当日定时名额）；服务在当日设定时间之后启动会补做一次，不补跑历史日期。遇夏令时跳时会在跳时后补做，重复时刻只执行一次。若从旧版“间隔小时”升级，需重新设定时间、时区并启用。
 - **保留份数**：设为 `0` 表示全部保留。后台生成的新备份须同时通过完整性与来源核验后，才会清理超出份数的旧后台备份；手动 CLI 备份、损坏或未完成的备份不参与自动清理。
 - **来源核验**：若源材质文件与记录的摘要不一致，备份会直接中止；无法追溯来源摘要的旧材质仍可正常恢复，但包含此类材质的备份不计入自动保留份数，也不会触发旧备份清理。
-- 后台“备份列表”支持在线触发完整性校验并查看恢复指引，实际恢复始终通过停站 CLI 完成，不在线覆盖运行中的站点。
+- 后台“备份列表”支持在线触发完整性校验、手动触发「同步至异地 S3」（`POST /api/admin/backups/{id}/sync-offsite`）并查看恢复指引，实际恢复始终通过停站 CLI 完成，不在线覆盖运行中的站点。
+
+### 异地 S3 备份同步与加密归档
+
+在「管理后台 → 站点设置 → 存储与备份 → 异地备份同步」中可配置自动或手动异地上传：
+
+- **存储目标模式**：可选 `reuse_object_storage`（直接复用已启用的站点 S3 对象存储连接参数，使用独立对象前缀，默认 `backups`）或 `custom_s3`（配置单独的 S3 Endpoint / Bucket / Region / AccessKey / SecretKey，支持连通性测试）。
+- **加密归档与解密**：启用 `encrypt` 后会把备份目录打包并加密为 `.tar.gz.wsenc`（AES-GCM 流式认证加密，使用独立设置的归档口令或由站点密钥派生）；恢复时先执行 `wishingskin decrypt-backup --input <归档路径> --output <目标目录> [--passphrase-file <口令文件>]` 解包为标准备份目录，再按停站 `restore` 步骤恢复。
+- **远程保留与事件通知**：支持设置远程保留份数 `keepRemote`（按文件名时间戳清理超出份数的历史归档），每次定时或手动同步完成后会发射 `backup.completed` 或 `backup.failed` Webhook/插件事件。
 
 ## 离线 CLI 备份与恢复步骤
 

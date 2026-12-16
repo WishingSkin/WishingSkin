@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -52,23 +51,32 @@ func defaultHomepage() homepageSettings {
 	}}
 }
 
-func (a *Server) homepage(ctx context.Context) (homepageSettings, error) {
+func parseHomepage(rawBlocks string, hasBlocks bool, rawBg string, hasBg bool) (homepageSettings, error) {
 	value := defaultHomepage()
-	var raw string
-	err := a.s.DB.QueryRowContext(ctx, a.s.Bind("SELECT value FROM settings WHERE setting_key=?"), "homepage_blocks").Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) || strings.TrimSpace(raw) == "" {
+	if !hasBlocks || strings.TrimSpace(rawBlocks) == "" {
 		return value, nil
 	}
-	if err != nil {
-		return value, err
-	}
 	var blocks []homepageBlock
-	if err := unmarshalSetting(raw, &blocks); err != nil {
+	if err := unmarshalSetting(rawBlocks, &blocks); err != nil {
 		return value, err
 	}
 	value.Blocks = blocks
-	_, err = a.readSetting(ctx, "homepage_background", &value.Background)
-	return value, err
+	if hasBg {
+		if err := json.Unmarshal([]byte(rawBg), &value.Background); err != nil {
+			return value, err
+		}
+	}
+	return value, nil
+}
+
+func (a *Server) homepage(ctx context.Context) (homepageSettings, error) {
+	m, err := a.readSettingsMap(ctx, "homepage_blocks", "homepage_background")
+	if err != nil {
+		return defaultHomepage(), err
+	}
+	rawBlocks, hasBlocks := m["homepage_blocks"]
+	rawBg, hasBg := m["homepage_background"]
+	return parseHomepage(rawBlocks, hasBlocks, rawBg, hasBg)
 }
 
 func (a *Server) updateHomepage(w http.ResponseWriter, r *http.Request) {
