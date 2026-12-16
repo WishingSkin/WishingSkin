@@ -20,7 +20,7 @@ WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL 
 - **迁移状态约束**：存在 `pending` 迁移任务时会阻止备份；`partial` 状态原样保留。
 
 > [!CAUTION]
-> 备份内含签名私钥和业务密文，且备份格式本身不加密，请存放在受控目录中（Linux / macOS 建议设置目录权限 `0700`、密钥文件 `0600`；Windows 的 `0600` 权限不能代替 NTFS ACL）。恢复完成后、启动服务前，须将原 32 字节设置密钥放回目标配置路径（若使用默认路径，请等 `restore` 创建完材质目录后再放入）。缺少或放错密钥会导致程序拒绝启动或 `/readyz` 返回 503，丢失密钥意味着已加密的服务凭据无法解密。
+> 备份内含签名私钥和业务密文，且本地备份目录格式本身不加密（异地 S3 同步归档可另行开启口令加密），请存放在受控目录中（Linux / macOS 建议设置目录权限 `0700`、密钥文件 `0600`；Windows 的 `0600` 权限不能代替 NTFS ACL）。恢复完成后、启动服务前，须将原 32 字节设置密钥放回目标配置路径（若使用默认路径，请等 `restore` 创建完材质目录后再放入）。缺少或放错密钥会导致程序拒绝启动或 `/readyz` 返回 503，丢失密钥意味着已加密的服务凭据无法解密。
 
 ## 配置备份路径（Docker 与 Linux）
 
@@ -113,7 +113,7 @@ ReadWritePaths=/var/lib/wishingskin/textures /var/backups/wishingskin
 在「管理后台 → 站点设置 → 存储与备份 → 异地备份同步」中可配置自动或手动异地上传：
 
 - **存储目标模式**：可选 `reuse_object_storage`（直接复用已启用的站点 S3 对象存储连接参数，使用独立对象前缀，默认 `backups`）或 `custom_s3`（配置单独的 S3 Endpoint / Bucket / Region / AccessKey / SecretKey，支持连通性测试）。
-- **加密归档与解密**：启用 `encrypt` 后会把备份目录打包并加密为 `.tar.gz.wsenc`（AES-GCM 流式认证加密，使用独立设置的归档口令或由站点密钥派生）；恢复时先执行 `wishingskin decrypt-backup --input <归档路径> --output <目标目录> [--passphrase-file <口令文件>]` 解包为标准备份目录，再按停站 `restore` 步骤恢复。
+- **加密归档与解密**：未开启加密时打包上传为 `.tar.gz`；启用 `encrypt` 后必须设置独立的 8–256 位归档口令（不复用站点设置密钥，请务必单独妥善离线保管），系统使用 Argon2id 派生密钥并以分块 AES-256-GCM 认证加密打包为 `.tar.gz.wsenc`，两种模式均会同步上传伴随校验文件 `<归档名>.sha256`。恢复时先执行 `wishingskin decrypt-backup --input <归档路径> --output <目标目录> [--passphrase-file <口令文件>]`（或通过环境变量 `WS_BACKUP_PASSPHRASE` 传入口令）解包为标准备份目录，再按停站 `restore` 步骤恢复。
 - **远程保留与事件通知**：支持设置远程保留份数 `keepRemote`（按文件名时间戳清理超出份数的历史归档），每次定时或手动同步完成后会发射 `backup.completed` 或 `backup.failed` Webhook/插件事件。
 
 ## 离线 CLI 备份与恢复步骤

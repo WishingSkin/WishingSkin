@@ -20,8 +20,8 @@ body:
     id: version
     attributes:
       label: WishingSkin 版本 / Version
-      description: 填写 Release 版本号（如 v0.3.0）或具体 commit SHA。
-      placeholder: v0.3.0
+      description: 填写 Release 版本号（如 v0.4.0）或具体 commit SHA。
+      placeholder: v0.4.0
     validations:
       required: true
   - type: dropdown

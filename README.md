@@ -62,7 +62,7 @@ WishingSkin 通过 Plugin Runtime v2 支持动态可执行插件，自 `v0.3.0` 
 ### 使用预编译包或官方镜像
 
 - **预编译二进制**：前往 [GitHub Releases](https://github.com/WishingSkin/WishingSkin/releases) 下载对应平台压缩包（提供 Linux / Windows / macOS 的 `amd64` 与 `arm64` 构建及 `SHA256SUMS.txt`）。
-- **Docker 镜像**：多架构官方镜像发布在 `ghcr.io/wishingskin/wishingskin`（例如 `ghcr.io/wishingskin/wishingskin:0.3.0` 或 `:latest`），可替换 `deploy/compose.*.yaml` 中的 `build:` 直接运行。
+- **Docker 镜像**：多架构官方镜像发布在 `ghcr.io/wishingskin/wishingskin`（例如 `ghcr.io/wishingskin/wishingskin:0.4.0` 或 `:latest`），可替换 `deploy/compose.*.yaml` 中的 `build:` 直接运行。
 
 ### Docker Compose（推荐）
 

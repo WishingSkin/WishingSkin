@@ -11,7 +11,8 @@ WishingSkin 采用 Go 模块化单体后端与 Vue 3 / TypeScript / Vite 前端�
 | `internal/store` | 数据库连接抽象、schema 迁移与跨进程数据库锁 |
 | `internal/textureimport` | PNG 材质校验、配额核算与目录批量导入引擎 |
 | `internal/bsmigration` | Blessing Skin 6.0.2 只读导出、离线预检查与空目标导入 |
-| `internal/backup` | 离线完整备份导出与隔离空目标恢复 |
+| `internal/backup` | 离线完整备份导出、隔离空目标恢复与加密归档打包/解包 |
+| `internal/webauthn` | 零依赖 WebAuthn / Passkey CBOR 解码与 ES256 / RS256 / EdDSA 凭证校验 |
 | `internal/credential` | 本站密码哈希与受支持的旧密码算法校验 |
 | `pkg/plugin`、`pkg/storage` | 社区插件 SDK 与对象存储扩展接口契约 |
 | `web/src` | 前端页面、组件、多语言文案、主题系统与 3D 预览 |
@@ -48,5 +49,5 @@ WishingSkin 采用 Go 模块化单体后端与 Vue 3 / TypeScript / Vite 前端�
 ## 存储、加密与恢复边界
 
 - **本地优先 + 远端可选**：材质默认落盘本地，S3 对象存储插件提供远端同步与异常回退；公开材质 CDN 只分发已审核的公开文件并使用短期签名 URL。上传、同步、回收、CLI 批量导入与备份通过数据库命名空间级存储锁互斥协调。上传受单账号与全站配额限制，物理文件摘要记录在 `texture_file_integrity` 中用于备份来源核验；个人通知收件箱存储在 `user_notifications`；导入的主题贴图与自定义字体拆分为独立设置行保存。
-- **凭据加密**：SMTP、Turnstile、OIDC、正版验证配置（`minecraft_verify_config`）、OAuth 签名密钥、邀请码/活动积分码（`invitation_codes`、`point_codes`）、外部连接器、S3、Webhook 与插件配置均使用独立的 32 字节设置密钥加密后存入数据库；业务密文（不含待领邀请码/积分码及短期流程状态）随业务备份保存，密钥文件必须单独备份。数据库连接、公开地址与可信代理来自环境变量。
-- **单向演进与隔离恢复**：Schema 只向前迁移，不提供降级命令。完整备份恢复与 BS 导入均要求使用匹配版本的程序和独立空目标，且不包含网页会话、游戏令牌与短期流程状态（如 `oidc_flows`、`minecraft_flows`，详见[备份与恢复](backup-restore.md)及[迁移手册](migration-runbook.md)）。
+- **凭据加密**：SMTP、Turnstile、OIDC、正版验证配置（`minecraft_verify_config`）、OAuth 签名密钥、邀请码/活动积分码（`invitation_codes`、`point_codes`）、外部连接器、S3、异地备份配置（`backup_offsite_config`）、Webhook 与插件配置均使用独立的 32 字节设置密钥加密后存入数据库；业务密文（不含待领邀请码/积分码及短期流程状态）随业务备份保存，密钥文件必须单独备份。数据库连接、公开地址与可信代理来自环境变量。
+- **单向演进与隔离恢复**：Schema 只向前迁移，不提供降级命令。完整备份恢复与 BS 导入均要求使用匹配版本的程序和独立空目标，且不包含网页会话、游戏令牌与短期流程/挑战状态（如 `oidc_flows`、`minecraft_flows`、`email_change_requests`、`auth_challenges`，详见[备份与恢复](backup-restore.md)及[迁移手册](migration-runbook.md)）。

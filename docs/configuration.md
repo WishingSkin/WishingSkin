@@ -34,11 +34,12 @@ WishingSkin 从进程环境变量读取启动配置，不会自动加载 `.env` 
 | `WS_TURNSTILE_SITE_KEY` | Cloudflare Turnstile Site Key（需与 Secret 成对配置） |
 | `WS_TURNSTILE_SECRET` | Cloudflare Turnstile Secret Key（需与 Site Key 成对配置） |
 
-### 迁移专用配置
+### 迁移与备份专用配置
 
 | 变量名 | 说明 |
 | --- | --- |
 | `WS_BS_SOURCE_DSN` | 仅 `export-bs` 子命令使用，指向 Blessing Skin 6.0.2 源库的只读 MySQL DSN |
+| `WS_BACKUP_PASSPHRASE` | 仅 `decrypt-backup` 子命令默认读取，用于解密 `.tar.gz.wsenc` 加密归档（也可通过 `--passphrase-env` 指定其他环境变量名，或使用 `--passphrase-file` 从文件读取） |
 
 ## CLI 子命令
 
