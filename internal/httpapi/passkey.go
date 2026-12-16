@@ -650,15 +650,20 @@ func (a *Server) scanPasskeyWithUserTx(ctx context.Context, tx *sql.Tx, credID s
 	var u User
 	var permission int
 	var banned, verificationRequired bool
-	err := tx.QueryRowContext(ctx, a.s.Bind(`SELECT k.credential_id,k.user_id,k.name,k.public_key_cose,k.alg,k.sign_count,k.transports,k.backup_eligible,k.backup_state,k.created_at,k.last_used_at,u.email,u.nickname,u.password_hash,u.permission,u.banned,COALESCE(s.email_verified,FALSE),s.user_id IS NULL,COALESCE(s.verification_required,FALSE)
+	err := tx.QueryRowContext(ctx, a.s.Bind(`SELECT k.credential_id,k.user_id,k.name,k.public_key_cose,k.alg,k.sign_count,k.transports,k.backup_eligible,k.backup_state,k.created_at,k.last_used_at,u.email,u.nickname,u.password_hash,u.permission,u.banned
 		FROM user_passkeys k
 		JOIN users u ON u.id=k.user_id
-		LEFT JOIN account_states s ON s.user_id=u.id
 		WHERE k.credential_id=? FOR UPDATE`), credID).Scan(
 		&pk.CredentialID, &pk.UserID, &pk.Name, &coseB64, &pk.Alg, &signCount, &pk.Transports, &pk.BackupEligible, &pk.BackupState, &pk.CreatedAt, &pk.LastUsedAt,
-		&u.Email, &u.Nickname, &u.credentialHash, &permission, &banned, &u.EmailVerified, &u.LegacyAccount, &verificationRequired,
+		&u.Email, &u.Nickname, &u.credentialHash, &permission, &banned,
 	)
 	if err != nil {
+		return pk, u, false, false, err
+	}
+	err = tx.QueryRowContext(ctx, a.s.Bind("SELECT email_verified,verification_required FROM account_states WHERE user_id=?"), pk.UserID).Scan(&u.EmailVerified, &verificationRequired)
+	if errors.Is(err, sql.ErrNoRows) {
+		u.LegacyAccount = true
+	} else if err != nil {
 		return pk, u, false, false, err
 	}
 	coseBytes, decErr := base64.StdEncoding.DecodeString(coseB64)

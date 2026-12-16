@@ -48,7 +48,7 @@ func TestEmailChangeWorkflowBothDatabases(t *testing.T) {
 			webStatus(t, f.call(1, "POST", "/api/account/email-change", map[string]string{"currentPassword": "CurrentPass123!", "newEmail": "2@example.test"}), 409)
 
 			// Domain policy enforcement
-			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]any{"blockedEmailDomains": []string{"blocked.test"}}), 204)
+			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]any{"mode": "open", "blockedEmailDomains": []string{"blocked.test"}}), 204)
 			webStatus(t, f.call(1, "POST", "/api/account/email-change", map[string]string{"currentPassword": "CurrentPass123!", "newEmail": "user@blocked.test"}), 400)
 
 			// Stage 1: Request email change -> sends 6-digit code to old email

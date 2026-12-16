@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/WishingSkin/WishingSkin/internal/credential"
+	"github.com/WishingSkin/WishingSkin/internal/store"
 	"github.com/WishingSkin/WishingSkin/internal/textureimport"
 	"github.com/WishingSkin/WishingSkin/internal/turnstile"
 )
@@ -132,7 +133,7 @@ func (a *Server) site(w http.ResponseWriter, r *http.Request) {
 		"points_rules", "site_appearance", "homepage_blocks", "homepage_background",
 		"service_config", "registration_email_domains", "registration_blocked_domains",
 		"oidc_config", "oidc_providers", "random_user_ids", "content_policy",
-		"login_image", "theme_assets", "theme_font", "ygg_non_email_login", "character_limit",
+		"login_image", store.ThemeAssetsSetting, store.ThemeFontSetting, "ygg_non_email_login", "character_limit",
 	)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
@@ -244,14 +245,14 @@ func (a *Server) site(w http.ResponseWriter, r *http.Request) {
 		loginImageURL = "/api/login/image?v=" + tokenHash(loginImage)[:16]
 	}
 
-	assetsRaw, hasAssets := m["theme_assets"]
+	assetsRaw, hasAssets := m[store.ThemeAssetsSetting]
 	assets, err := parseThemeAssets(assetsRaw, hasAssets)
 	if err != nil {
 		failure(w, 503, "暂时无法读取主题材质资源")
 		return
 	}
 
-	fontRaw, hasFont := m["theme_font"]
+	fontRaw, hasFont := m[store.ThemeFontSetting]
 	customFont, err := parseThemeFont(fontRaw, hasFont)
 	if err != nil {
 		failure(w, 503, "暂时无法读取自定义字体")

@@ -29,7 +29,7 @@ func TestSchema29ResumesBothDatabases(t *testing.T) {
 			exec("INSERT INTO oauth_clients(client_id,name,redirect_uris,secret_hash,is_public,enabled) VALUES(?,'Legacy','[]','',TRUE,TRUE)", client)
 			exec("INSERT INTO point_codes(code_hash,encrypted_code,points,max_uses,remaining_uses,created_at) VALUES(?,'sealed',1,5,3,1)", codeHash)
 			exec("DROP TABLE point_code_redemptions")
-			exec("DELETE FROM schema_migrations WHERE version=29")
+			exec("DELETE FROM schema_migrations WHERE version>=29")
 			for range 2 {
 				if err := db.Migrate(ctx); err != nil {
 					t.Fatal(err)
@@ -37,7 +37,7 @@ func TestSchema29ResumesBothDatabases(t *testing.T) {
 			}
 			var scopes string
 			var version, remaining int
-			if err := db.DB.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil || version != 29 {
+			if err := db.DB.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil || version != schemaVersion {
 				t.Fatalf("schema version = %d: %v", version, err)
 			}
 			if err := db.DB.QueryRow("SELECT allowed_scopes FROM oauth_clients").Scan(&scopes); err != nil || scopes != "" {
