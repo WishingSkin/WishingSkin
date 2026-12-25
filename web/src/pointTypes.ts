@@ -3,6 +3,7 @@ export interface PointRules {
   dailyReward: number
   uploadCost: number
   characterCost: number
+  initialPoints?: number
 }
 
 export interface PointCodeItem {

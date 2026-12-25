@@ -70,8 +70,8 @@ func (a *Server) setRegistration(w http.ResponseWriter, r *http.Request) {
 	if body.ManualEmailVerification != nil {
 		manual = *body.ManualEmailVerification
 	}
-	if body.Mode != "closed" && (services.Challenge == nil || services.SiteKey == "" || !manual && services.Mail == nil) {
-		failure(w, 400, "开放注册前须配置验证服务")
+	if body.Mode != "closed" && !manual && services.Mail == nil {
+		failure(w, 400, "开放邮箱验证注册前须配置邮件服务")
 		return
 	}
 	var previous string

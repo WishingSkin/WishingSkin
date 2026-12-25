@@ -118,7 +118,7 @@ onMounted(load)
       <label class="settings-check"><input v-model="clearSecret" type="checkbox" />{{ t('清除已保存的 Turnstile Secret') }}</label>
       <p class="password-rule">{{ t('密码与 Secret 留空会保留现有值；勾选清除后才会移除。启用中的服务必须配置完整。') }}</p>
       <div class="mail-test-settings"><label class="binding-field"><span>{{ t('SMTP 测试收件地址') }}</span><input v-model="draft.testRecipient" type="email" :placeholder="t('默认使用当前管理员邮箱')" /></label><p class="password-rule">{{ t('测试邮件的收件地址。') }}</p></div>
-      <p class="password-rule">{{ t('登录在 15 分钟内失败 5 次后要求人机验证；正常登录不显示。注册始终要求验证。') }}</p>
+      <p class="password-rule">{{ t('Turnstile 为可选功能：配置后，注册时自动启用人机验证，登录在 15 分钟内失败 5 次后触发验证；未配置时可仅凭邮箱验证或管理员审核开放注册。') }}</p>
       <p v-if="savedServices?.turnstileHostname" class="password-rule">{{ t('Turnstile 允许的主机名：{hostname}', { hostname: savedServices.turnstileHostname }) }}</p>
       <div v-if="savedServices?.turnstileEnabled" class="turnstile-test-settings"><h5>{{ t('测试 Turnstile') }}</h5><p class="password-rule">{{ t('使用已保存配置测试人机验证。') }}</p><TurnstileChallenge ref="turnstileChallenge" :site-key="savedServices.siteKey" action="admin-test" :dark="false" @token="turnstileTestToken = $event" /><button class="secondary-button" type="button" :disabled="turnstileTestBusy || busy || !turnstileTestToken" @click="testTurnstile">{{ turnstileTestBusy ? t('正在测试 Turnstile…') : t('测试 Turnstile') }}</button></div>
       <div class="settings-actions"><button class="primary-button" type="submit">{{ busy ? t('正在保存…') : t('保存邮件与验证设置') }}</button><button class="secondary-button" type="button" :disabled="testBusy || busy || !draft.smtpEnabled" @click="sendTest">{{ testBusy ? t('正在发送测试邮件…') : t('发送测试邮件') }}</button></div>

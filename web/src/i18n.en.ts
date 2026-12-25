@@ -2231,4 +2231,10 @@ export const english: Record<string, string> = {
   "（未配置）": " (Not configured)",
   "可选账号安全引导": "Optional account security guide",
   "保存": "Save",
+  "开放邮箱验证注册前须配置邮件服务": "Configure email delivery before opening email-verified registration",
+  "Turnstile 为可选功能：配置后，注册时自动启用人机验证，登录在 15 分钟内失败 5 次后触发验证；未配置时可仅凭邮箱验证或管理员审核开放注册。": "Turnstile is optional: when configured, registration requires verification and login triggers it after 5 failures in 15 minutes; otherwise registration works with email or administrator verification alone.",
+  "新用户初始积分": "Initial points for new users",
+  "当前新用户初始积分为 0，但上传材质或新建角色需消耗积分，新注册用户将无法直接操作，建议配置初始积分。": "Initial points are 0 while uploads or character creation cost points. New users will not be able to act immediately; consider setting an initial balance.",
+  "注册赠送": "Registration bonus",
+  "新用户注册赠送 +{initial}。": "New users receive +{initial} on registration.",
 }

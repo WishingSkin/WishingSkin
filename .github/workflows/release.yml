@@ -57,7 +57,7 @@ jobs:
               -ldflags "-s -w -X main.buildVersion=${VERSION}" \
               -o "${STAGE}/wishingskin${EXT}" \
               ./cmd/wishingskin
-            cp LICENSE THIRD_PARTY_NOTICES.md "${STAGE}/"
+            cp LICENSE NOTICE THIRD_PARTY_NOTICES.md "${STAGE}/"
             NAME="wishingskin_${VERSION}_${GOOS}_${GOARCH}"
             if [ "${GOOS}" = "windows" ]; then
               (cd "${STAGE}" && zip -q -r "../${NAME}.zip" .)

@@ -21,6 +21,7 @@ FROM alpine:3.22
 RUN apk add --no-cache ca-certificates && mkdir -p /data/textures /data/backups && chown -R 65532:65532 /data
 COPY --from=backend /wishingskin /usr/local/bin/wishingskin
 COPY LICENSE /usr/share/licenses/wishingskin/LICENSE
+COPY NOTICE /usr/share/licenses/wishingskin/NOTICE
 COPY THIRD_PARTY_NOTICES.md /usr/share/licenses/wishingskin/THIRD_PARTY_NOTICES.md
 USER 65532:65532
 WORKDIR /data

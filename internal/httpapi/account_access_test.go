@@ -97,10 +97,18 @@ func TestAccountRegistrationAndVerificationBothDatabases(t *testing.T) {
 			body := registrationBody("New@Example.test")
 			webStatus(t, f.call(0, "POST", "/api/auth/register", body), 403)
 			webStatus(t, f.call(1, "PATCH", "/api/admin/registration", map[string]string{"mode": "open"}), 403)
-			f.app.cfg.Challenge = nil
+			f.app.cfg.MailSender = nil
 			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]string{"mode": "open"}), 400)
-			f.app.cfg.Challenge = testChallenge{}
+			f.app.cfg.MailSender = mailbox
+			f.app.cfg.Challenge = nil
+			f.app.cfg.TurnstileSiteKey = ""
 			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]string{"mode": "open"}), 204)
+			noCaptchaBody := registrationBody("no-captcha@example.test")
+			delete(noCaptchaBody, "turnstileToken")
+			webStatus(t, f.call(0, "POST", "/api/auth/register", noCaptchaBody), 201)
+			clearMailLimits(f)
+			f.app.cfg.Challenge = testChallenge{}
+			f.app.cfg.TurnstileSiteKey = "synthetic-site-key"
 			body["turnstileToken"] = "invalid"
 			webStatus(t, f.call(0, "POST", "/api/auth/register", body), 403)
 			body["turnstileToken"] = "valid"

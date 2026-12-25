@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/WishingSkin/WishingSkin/releases"><img src="https://img.shields.io/github/v/release/WishingSkin/WishingSkin" alt="Release" /></a>
   <a href="https://github.com/WishingSkin/WishingSkin/actions/workflows/ci.yml"><img src="https://github.com/WishingSkin/WishingSkin/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/WishingSkin/WishingSkin" alt="License" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-KSAL--SA--1.0-blue" alt="License: KSAL-SA-1.0" /></a>
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8" alt="Go 1.26" />
   <a href="https://github.com/WishingSkin/WishingSkin/pkgs/container/wishingskin"><img src="https://img.shields.io/badge/Docker-GHCR-2496ED" alt="Docker GHCR" /></a>
 </p>
@@ -39,7 +39,7 @@ WishingSkin 是一个面向自托管服主与社区的开源 Minecraft 皮肤站
 - **游戏接入**：内置 Yggdrasil 外置登录（支持 `authlib-injector` 一键拖拽启动器接入链接及可选开启角色名/非邮箱登录 `feature.non_email_login`，兼容 PCL2、HMCL、BakaXL 与 Prism Launcher），并在「游戏接入」提供服务端联机接入辅助（`authlib-injector` 官方与 BMCLAPI 镜像下载命令、预取元数据参数及 Paper / Fabric / Velocity / BungeeCord 启动命令生成器），同时支持 CustomSkinLoader 配置导出与传统链接模板。
 - **账号与安全**：本地邮箱验证、找回与两阶段自助更换绑定邮箱（先校验原绑定邮箱 6 位安全验证码，若原邮箱无法接收则支持已启用的 TOTP 或 Passkey 替代校验，再向新邮箱发送 30 分钟确认链接；更换邮箱、修改/重置密码及管理员改邮改密均自动向原绑定邮箱发送安全告警，并撤销全部网页会话与游戏令牌）；可选开启 Passkey（WebAuthn）无密码登录与两步验证、TOTP 两步验证与一次性恢复码、可自主开关 2FA 并选择优先方式（`totp` / `passkey`）、新注册用户可选安全引导横幅、活跃网页会话与启动器游戏令牌设备管理、可切换递增或 10 位随机用户 ID；邮件样式支持顶部宽幅 Banner、Logo 置于品牌名前方排版与多场景模板定制。
 - **主题与个性化**：内置默认 + 13 套主题（含 8 套 Minecraft 地上/地下成对群系实景壁纸与全群系原版像素粒子）、支持上传 `client.jar`/材质包服务端白名单提取、内置开源像素字体与自定义 WOFF2 / 外链 CSS 字体、半透明/毛玻璃实时调节、中英文文案覆写、多区块首页及历史公告管理。
-- **插件与第三方集成**：内置邀请码（支持默认单次永久及自定义限时/限次模式、按可用状态导出）、积分与活动积分码（每日签到、扣费配置及限时/限次积分码批量生成、导出与用户兑换）、正版 Minecraft Java 验证绑定（Microsoft / Xbox Live / Minecraft 权益校验，不修改既有角色 UUID）、多 OIDC 登录、本站 OAuth2/OIDC 授权服务（支持应用权限白名单及只读资源 API Scope）、AuthMe/HTTP 外部账号连接与 S3 兼容对象存储；支持 Go SDK 源码插件和 Plugin Runtime v2 动态可执行插件（官方 Ed25519 签名、同步审核钩子、Host API、用户端工具工作区与官方静态市场源）。
+- **插件与第三方集成**：内置邀请码（支持默认单次永久及自定义限时/限次模式、按可用状态导出）、积分与活动积分码（新用户初始积分赠送、每日签到、扣费配置及限时/限次积分码批量生成、导出与用户兑换）、正版 Minecraft Java 验证绑定（Microsoft / Xbox Live / Minecraft 权益校验，不修改既有角色 UUID）、多 OIDC 登录、本站 OAuth2/OIDC 授权服务（支持应用权限白名单及只读资源 API Scope）、AuthMe/HTTP 外部账号连接与 S3 兼容对象存储；支持 Go SDK 源码插件和 Plugin Runtime v2 动态可执行插件（官方 Ed25519 签名、同步审核钩子、Host API、用户端工具工作区与官方静态市场源）。
 - **运维与迁移**：管理后台运行概览与字段级操作审计、单二进制 CLI 批量材质导入（`import-textures`，支持 `--dry-run` 试跑、配额与审核遵循）、每日定时备份、完整性校验、异地 S3 备份同步（支持复用对象存储或自定义 S3、加密 `.tar.gz.wsenc` 归档、`decrypt-backup` 离线解密及 `backup.completed` / `backup.failed` Webhook）、隔离恢复、公开材质签名 CDN、孤立文件回收，以及从固定版本 Blessing Skin 6.0.2 迁入账号、角色 UUID、材质与衣柜数据。
 
 ## 官方插件生态
@@ -55,14 +55,14 @@ WishingSkin 通过 Plugin Runtime v2 支持动态可执行插件，自 `v0.3.0` 
 | `wishingskin.render-card` | 角色渲染与玩家名片 | `0.2.0` | 角色头像、全身渲染图、SVG 名片与透明背景角色海报导出 |
 | `wishingskin.server-sync` | 社群与游戏服务器联动 | `0.1.1` | 推送站内事件至 Discord / KOOK / 通用 Webhook 并提供查询接口 |
 | `wishingskin.cape-studio` | 披风与鞘翅工坊 | `0.1.0` | 原版旗帜 `/give` 转披风、渐变 Bayer 抖动与像素徽章披风/鞘翅制作 |
-| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.2` | 多协议 LLM/图像与 BYOK 模型列表拉取、皮肤与披风/鞘翅生成、多草案择一投影 |
+| `wishingskin.ai-skin` | AI 皮肤工坊（测试版） | `0.1.0-beta.3` | 多协议 LLM/图像与 BYOK 模型列表拉取、皮肤与披风/鞘翅生成、多草案择一投影 |
 
 ## 快速开始
 
 ### 使用预编译包或官方镜像
 
 - **预编译二进制**：前往 [GitHub Releases](https://github.com/WishingSkin/WishingSkin/releases) 下载对应平台压缩包（提供 Linux / Windows / macOS 的 `amd64` 与 `arm64` 构建及 `SHA256SUMS.txt`）。
-- **Docker 镜像**：多架构官方镜像发布在 `ghcr.io/wishingskin/wishingskin`（例如 `ghcr.io/wishingskin/wishingskin:0.4.1` 或 `:latest`），可替换 `deploy/compose.*.yaml` 中的 `build:` 直接运行。
+- **Docker 镜像**：多架构官方镜像发布在 `ghcr.io/wishingskin/wishingskin`（例如 `ghcr.io/wishingskin/wishingskin:0.4.2` 或 `:latest`），可替换 `deploy/compose.*.yaml` 中的 `build:` 直接运行。
 
 ### Docker Compose（推荐）
 
@@ -150,7 +150,14 @@ go build -trimpath -o bin/wishingskin.exe ./cmd/wishingskin
 - **参与开发与版本记录**：提交代码前请阅读 [贡献指南](CONTRIBUTING.md)，版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 - **安全漏洞上报**：切勿公开披露漏洞细节，请按 [安全政策](SECURITY.md) 通过 GitHub Private Vulnerability Reporting 私密提交。
 
-## 许可证
+## 授权协议
 
-- 项目源码采用 [MIT 许可证](LICENSE)。
-- 第三方依赖、图标与开源像素字体许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+`WishingSkin` 的源代码采用 **[KSAL-SA-1.0](./LICENSE)**（`LicenseRef-Kyanetwork-SAL-SA-1.0`，非 OSI 开源的强回馈源码可用协议；法律效力以英文版 `LICENSE` 为准）。
+
+- **允许**：个人使用、学习研究、非盈利使用及**企业/组织内部自用**（仅内部自用的私有修改无需公开源码）。
+- **强回馈（Share-Alike）**：凡修改后再分发给他人，或部署为面向外部用户的网络服务（即使免费），**必须以 `KSAL-SA-1.0` 免费公开对应源代码**。
+- **限制**：未经书面授权，禁止**直接商用**（出售/转售、套壳收费、付费托管 SaaS/API 或作为付费商业产品核心功能）。
+- **署名与品牌**：再分发须在第三方声明和用户可见位置标明原项目与作者并注明已修改（见 [`NOTICE`](./NOTICE)）；公开发布修改版或对外上线须更名并替换官方 Logo 与群系壁纸（见 [`ASSET-POLICY.md`](./ASSET-POLICY.md)）。
+- **商业授权 / 闭源豁免**：详见 [`COMMERCIAL.md`](./COMMERCIAL.md) 或联系 **service@kyanet.work**。
+- **历史版本说明**：此前已发布的 `v0.1.0–v0.4.1` 历史版本维持原 MIT 授权不可撤销；自下一正式版本起切换为 `KSAL-SA-1.0`。
+- **第三方声明**：第三方依赖、图标与开源像素字体许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -513,7 +514,12 @@ func (a *Server) register(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法读取注册设置")
 		return
 	}
-	if !a.challenge(w, r, body.TurnstileToken, "register") {
+	services, serviceErr := a.services(r.Context())
+	if serviceErr != nil {
+		respond(w, 503, map[string]any{"error": "人机验证暂不可用，请重试", "captchaRequired": true})
+		return
+	}
+	if services.challengeConfigured() && !verifyChallenge(w, r, services.Challenge, body.TurnstileToken, "register") {
 		return
 	}
 	mailToken := ""
@@ -578,6 +584,14 @@ func (a *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO user_security_preferences(user_id,two_factor_enabled,preferred_second_factor,security_onboarding_dismissed) VALUES(?,FALSE,'totp',FALSE)"), id)
+	}
+	if err == nil {
+		rules, pErr := readPointRules(r.Context(), tx, false)
+		if pErr != nil && !errors.Is(pErr, sql.ErrNoRows) {
+			err = pErr
+		} else if pErr == nil && rules.Enabled && rules.InitialPoints > 0 {
+			err = a.recordPointChange(r.Context(), tx, id, rules.InitialPoints, "register", strconv.FormatInt(id, 10))
+		}
 	}
 	if err == nil && body.OIDC {
 		err = a.stageOIDCSignupBinding(r.Context(), tx, id, signupCookie.Value, hash, signup)

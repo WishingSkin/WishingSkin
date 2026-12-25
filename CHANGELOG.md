@@ -4,6 +4,28 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-25
+
+### 新增
+
+- 积分系统新增「新用户初始积分（`initialPoints`）」配置（默认 `0`）：启用积分系统且大于 `0` 时，新用户完成注册入站即自动发放初始积分并写入流水，解决开启积分扣费后新玩家无法创建角色或上传皮肤的问题。
+
+### 修复与改进
+
+- 修复开放注册验证逻辑错误强绑定 Cloudflare Turnstile 的问题：邮箱验证模式仅要求配置可用 SMTP 邮件服务，Turnstile 降级为所有开放注册模式的可选防护开关，未配置 Turnstile 时前后端不再阻断注册或强行展示验证提示。
+
+### 授权协议变更
+
+- 项目源码自 `v0.4.2` 起由 MIT 切换为 `KSAL-SA-1.0`（强回馈源码可用协议，详见 `LICENSE`、`NOTICE`、`ASSET-POLICY.md` 与 `COMMERCIAL.md`；`v0.1.0`–`v0.4.1` 历史版本维持原 MIT 授权不可撤销）；同步在发行归档与 Docker 镜像中打包 `LICENSE` 与 `NOTICE`。
+
+### 伴随插件更新（[WishingSkin/plugins](https://github.com/WishingSkin/plugins)）
+
+- `wishingskin.ai-skin`（`0.1.0-beta.3`）：针对中转站对上游 HTTP `400 / 422` 脱敏返回中文通用错误（如 `gpt-6.3-astra`）新增跨协议阶梯参数降级与自动流式回退；新增可选「文本模型推理强度（`llm_reasoning_effort`，默认 `auto` 不传，支持 `none` / `minimal` / `low` / `medium` / `high` 及 BYOK 面板设置，遇上游拒绝自动剥离重试）」；将默认单次任务超时提升至 `180` 秒（范围 `15–300` 秒，BYOK 连通测试提升至 `45` 秒），以适配长思考推理模型。
+
+### 兼容性
+
+- 数据库维持 Schema 31，无新增表结构迁移，可从 `v0.4.0` / `v0.4.1` 原地平滑升级。
+
 ## [0.4.1] - 2026-12-16
 
 ### 修复

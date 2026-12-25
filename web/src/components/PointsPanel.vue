@@ -37,6 +37,7 @@ const error = feedbackRef('error')
 const actionError = feedbackRef('error')
 const message = feedbackRef('success')
 const names: Record<string, string> = {
+  register: '注册赠送',
   checkin: '每日签到',
   upload: '上传材质',
   character: '新建角色',
@@ -145,7 +146,7 @@ onMounted(load)
       <div class="point-summary panel">
         <p>{{ t('积分余额') }} <strong class="point-balance">{{ view.balance }}</strong></p>
         <template v-if="view.rules.enabled">
-          <p>{{ t('每日签到 +{reward}，每次上传 -{upload}，新建角色 -{character}。', { reward: view.rules.dailyReward, upload: view.rules.uploadCost, character: view.rules.characterCost }) }}</p>
+          <p>{{ t('每日签到 +{reward}，每次上传 -{upload}，新建角色 -{character}。', { reward: view.rules.dailyReward, upload: view.rules.uploadCost, character: view.rules.characterCost }) }}<template v-if="view.rules.initialPoints && view.rules.initialPoints > 0"> {{ t('新用户注册赠送 +{initial}。', { initial: view.rules.initialPoints }) }}</template></p>
           <p>{{ t('北京时间日期：{day}，每日 00:00 重置。', { day: view.day }) }}</p>
           <button class="primary-button" type="button" :disabled="view.checkedIn || saving || redeeming" @click="checkin">{{ saving ? t('正在签到…') : view.checkedIn ? t('今天已经签到') : t('签到领取 {reward} 积分', { reward: view.rules.dailyReward }) }}</button>
           <form class="point-redeem" @submit.prevent="redeem">

@@ -11,6 +11,7 @@ const props = defineProps<{ rules: PointRules; csrfToken: string }>()
 const emit = defineEmits<{ updated: []; expired: [] }>()
 
 const enabled = ref(false)
+const initialPoints = ref(0)
 const dailyReward = ref(0)
 const uploadCost = ref(0)
 const characterCost = ref(0)
@@ -21,6 +22,7 @@ const message = feedbackRef('success')
 const savedRules = ref('')
 const rulesDirty = computed(() => savedRules.value !== '' && settingsSnapshot({
   enabled: enabled.value,
+  initialPoints: initialPoints.value,
   dailyReward: dailyReward.value,
   uploadCost: uploadCost.value,
   characterCost: characterCost.value,
@@ -28,13 +30,14 @@ const rulesDirty = computed(() => savedRules.value !== '' && settingsSnapshot({
 useUnsavedGuard(rulesDirty, '/admin/plugins', 'plugin:wishingskin.points')
 
 watch(
-  [() => props.rules.enabled, () => props.rules.dailyReward, () => props.rules.uploadCost, () => props.rules.characterCost],
-  ([active, reward, upload, character]) => {
+  [() => props.rules.enabled, () => props.rules.initialPoints ?? 0, () => props.rules.dailyReward, () => props.rules.uploadCost, () => props.rules.characterCost],
+  ([active, initial, reward, upload, character]) => {
     enabled.value = active
+    initialPoints.value = initial
     dailyReward.value = reward
     uploadCost.value = upload
     characterCost.value = character
-    savedRules.value = settingsSnapshot({ enabled: active, dailyReward: reward, uploadCost: upload, characterCost: character })
+    savedRules.value = settingsSnapshot({ enabled: active, initialPoints: initial, dailyReward: reward, uploadCost: upload, characterCost: character })
   },
   { immediate: true },
 )
@@ -43,7 +46,7 @@ async function save() {
   if (busy.value) return
   error.value = ''
   message.value = ''
-  if (![dailyReward.value, uploadCost.value, characterCost.value].every(value => Number.isInteger(value) && value >= 0 && value <= 1000000000)) {
+  if (![initialPoints.value, dailyReward.value, uploadCost.value, characterCost.value].every(value => Number.isInteger(value) && value >= 0 && value <= 1000000000)) {
     error.value = '积分规则须为 0–1000000000 的整数'
     return
   }
@@ -55,6 +58,7 @@ async function save() {
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.csrfToken },
       body: JSON.stringify({
         enabled: enabled.value,
+        initialPoints: initialPoints.value,
         dailyReward: dailyReward.value,
         uploadCost: uploadCost.value,
         characterCost: characterCost.value,
@@ -68,6 +72,7 @@ async function save() {
     }
     savedRules.value = settingsSnapshot({
       enabled: enabled.value,
+      initialPoints: initialPoints.value,
       dailyReward: dailyReward.value,
       uploadCost: uploadCost.value,
       characterCost: characterCost.value,
@@ -278,6 +283,8 @@ onMounted(loadCodes)
         </div>
         <input id="points-enabled-switch" v-model="enabled" class="switch" type="checkbox" role="switch" :disabled="busy" />
       </div>
+      <label class="binding-field"><span>{{ t('新用户初始积分') }}</span><input v-model.number="initialPoints" type="number" min="0" max="1000000000" step="1" required :disabled="busy" /></label>
+      <p v-if="enabled && initialPoints === 0 && (uploadCost > 0 || characterCost > 0)" class="notice" role="status">{{ t('当前新用户初始积分为 0，但上传材质或新建角色需消耗积分，新注册用户将无法直接操作，建议配置初始积分。') }}</p>
       <label class="binding-field"><span>{{ t('每日签到奖励') }}</span><input v-model.number="dailyReward" type="number" min="0" max="1000000000" step="1" required :disabled="busy" /></label>
       <label class="binding-field"><span>{{ t('上传材质费用') }}</span><input v-model.number="uploadCost" type="number" min="0" max="1000000000" step="1" required :disabled="busy" /></label>
       <label class="binding-field"><span>{{ t('新建角色费用') }}</span><input v-model.number="characterCost" type="number" min="0" max="1000000000" step="1" required :disabled="busy" /></label>

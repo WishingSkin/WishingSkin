@@ -87,11 +87,11 @@ async function submit() {
           <label for="access-confirm">{{ t('确认新密码') }}</label><input id="access-confirm" v-model="confirmation" type="password" autocomplete="new-password" required />
         </template>
       </fieldset>
-      <TurnstileChallenge v-if="mode === 'register'" ref="challenge" :site-key="site.turnstileSiteKey" action="register" :dark="dark" @token="challengeToken = $event" />
+      <TurnstileChallenge v-if="mode === 'register' && site.turnstileSiteKey" ref="challenge" :site-key="site.turnstileSiteKey" action="register" :dark="dark" @token="challengeToken = $event" />
       <p v-if="mode === 'mail' && !site.mailEnabled" class="notice">{{ t('邮件服务尚未配置，请联系管理员') }}</p>
 
 
-      <button class="primary-button login-button" type="submit" :disabled="busy || !oidcReady || (mode === 'register' && (!challengeToken || (!site.mailEnabled && !site.manualEmailVerification))) || (mode === 'mail' && !site.mailEnabled)">{{ busy ? t('正在处理…') : mode === 'register' ? t(site.manualEmailVerification ? '创建账号' : '创建账号并发送验证邮件') : mode === 'mail' ? t('发送邮件') : mode === 'verify' ? t('确认验证邮箱') : mode === 'change-email' ? t('确认更换绑定邮箱') : t('保存新密码') }}</button>
+      <button class="primary-button login-button" type="submit" :disabled="busy || !oidcReady || (mode === 'register' && ((!!site.turnstileSiteKey && !challengeToken) || (!site.mailEnabled && !site.manualEmailVerification))) || (mode === 'mail' && !site.mailEnabled)">{{ busy ? t('正在处理…') : mode === 'register' ? t(site.manualEmailVerification ? '创建账号' : '创建账号并发送验证邮件') : mode === 'mail' ? t('发送邮件') : mode === 'verify' ? t('确认验证邮箱') : mode === 'change-email' ? t('确认更换绑定邮箱') : t('保存新密码') }}</button>
     </form>
     <button class="secondary-button browse-library" type="button" :disabled="busy" @click="emit('back')">{{ t('返回') }}</button>
   </section>

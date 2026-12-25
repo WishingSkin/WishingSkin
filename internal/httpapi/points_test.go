@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -338,6 +340,100 @@ func TestPointsChargeAndFailureAtomicBothDatabases(t *testing.T) {
 			uploadedRecord(t, f.upload(1, testPNG(t, 64, 32), map[string]string{}))
 			if pointsBalance(t, f, 1) != 8 {
 				t.Fatal("disabled fee")
+			}
+		})
+	}
+}
+
+func TestInitialPointsOnRegistrationBothDatabases(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			f, mailbox := accessApp(t, dialect)
+			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]string{"mode": "open"}), 204)
+			// Invalid initialPoints rejected.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/points", map[string]any{"enabled": true, "initialPoints": -1, "dailyReward": 10, "uploadCost": 10, "characterCost": 20}), 400)
+			// Enabled with initialPoints=50, characterCost=20, uploadCost=10.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/points", map[string]any{"enabled": true, "initialPoints": 50, "dailyReward": 10, "uploadCost": 10, "characterCost": 20}), 204)
+			// Omitting initialPoints preserves existing value.
+			configurePoints(t, f, true, 10, 10, 20)
+			siteResp := f.call(0, "GET", "/api/site", nil)
+			webStatus(t, siteResp, 200)
+			if !strings.Contains(siteResp.Body.String(), `"initialPoints":50`) {
+				t.Fatalf("expected initialPoints=50 preserved in /api/site, got %s", siteResp.Body.String())
+			}
+
+			body := registrationBody("starter@example.test")
+			webStatus(t, f.call(0, "POST", "/api/auth/register", body), 201)
+			token := mailbox.token()
+			webStatus(t, f.call(0, "POST", "/api/auth/verify", map[string]string{"token": token}), 204)
+			var uid int64
+			var score int64
+			if err := f.db.DB.QueryRow("SELECT id,score FROM users WHERE email_key='starter@example.test'").Scan(&uid, &score); err != nil {
+				t.Fatal(err)
+			}
+			if score != 50 {
+				t.Fatalf("new user score=%d, want 50", score)
+			}
+			var kind string
+			var delta, after int64
+			if err := f.db.DB.QueryRow(f.db.Bind("SELECT kind,delta,balance_after FROM point_entries WHERE user_id=?"), uid).Scan(&kind, &delta, &after); err != nil || kind != "register" || delta != 50 || after != 50 {
+				t.Fatalf("unexpected register ledger: kind=%q delta=%d after=%d err=%v", kind, delta, after, err)
+			}
+
+			// New user can log in and immediately create a character and upload a skin using granted points.
+			loginW := f.call(0, "POST", "/api/auth/login", map[string]string{"email": "starter@example.test", "password": "Register123!"})
+			webStatus(t, loginW, 200)
+			var loginCookie *http.Cookie
+			for _, c := range loginW.Result().Cookies() {
+				if c.Name == "ws_session" {
+					loginCookie = c
+				}
+			}
+			if loginCookie == nil {
+				t.Fatal("missing session cookie")
+			}
+			doUser := func(method, path string, payload any) *httptest.ResponseRecorder {
+				raw, _ := json.Marshal(payload)
+				r := httptest.NewRequest(method, "http://example.test"+path, strings.NewReader(string(raw)))
+				r.Header.Set("Origin", "http://example.test")
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("X-CSRF-Token", csrf(loginCookie.Value))
+				r.AddCookie(loginCookie)
+				w := httptest.NewRecorder()
+				f.app.ServeHTTP(w, r)
+				return w
+			}
+			webStatus(t, doUser("POST", "/api/characters", map[string]string{"name": "StarterHero"}), 201)
+			if got := pointsBalance(t, f, int(uid)); got != 30 {
+				t.Fatalf("balance after character creation = %d, want 30", got)
+			}
+
+			// initialPoints=0 grants nothing and writes no ledger entry.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/points", map[string]any{"enabled": true, "initialPoints": 0, "dailyReward": 10, "uploadCost": 10, "characterCost": 20}), 204)
+			clearMailLimits(f)
+			webStatus(t, f.call(0, "POST", "/api/auth/register", registrationBody("zero@example.test")), 201)
+			var zeroID, zeroScore int64
+			if err := f.db.DB.QueryRow("SELECT id,score FROM users WHERE email_key='zero@example.test'").Scan(&zeroID, &zeroScore); err != nil {
+				t.Fatal(err)
+			}
+			var zeroEntries int
+			_ = f.db.DB.QueryRow(f.db.Bind("SELECT COUNT(*) FROM point_entries WHERE user_id=?"), zeroID).Scan(&zeroEntries)
+			if zeroScore != 0 || zeroEntries != 0 {
+				t.Fatalf("expected 0 score and 0 entries when initialPoints=0, got score=%d entries=%d", zeroScore, zeroEntries)
+			}
+
+			// Disabled points grants nothing even if initialPoints is non-zero.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/points", map[string]any{"enabled": false, "initialPoints": 100, "dailyReward": 10, "uploadCost": 10, "characterCost": 20}), 204)
+			clearMailLimits(f)
+			webStatus(t, f.call(0, "POST", "/api/auth/register", registrationBody("off@example.test")), 201)
+			var offID, offScore int64
+			if err := f.db.DB.QueryRow("SELECT id,score FROM users WHERE email_key='off@example.test'").Scan(&offID, &offScore); err != nil {
+				t.Fatal(err)
+			}
+			var offEntries int
+			_ = f.db.DB.QueryRow(f.db.Bind("SELECT COUNT(*) FROM point_entries WHERE user_id=?"), offID).Scan(&offEntries)
+			if offScore != 0 || offEntries != 0 {
+				t.Fatalf("expected 0 score and 0 entries when points disabled, got score=%d entries=%d", offScore, offEntries)
 			}
 		})
 	}

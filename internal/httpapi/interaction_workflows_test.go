@@ -125,10 +125,13 @@ func TestAdministratorVerificationRegistrationBothDatabases(t *testing.T) {
 	for _, dialect := range []string{"mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			f := newManagementApp(t, dialect)
-			f.app.cfg.Challenge = testChallenge{}
-			f.app.cfg.TurnstileSiteKey = "synthetic-site-key"
 			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]any{"mode": "open"}), 400)
 			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]any{"mode": "open", "manualEmailVerification": true}), 204)
+			noCaptchaBody := registrationBody("manual-no-captcha@example.test")
+			delete(noCaptchaBody, "turnstileToken")
+			webStatus(t, f.call(0, "POST", "/api/auth/register", noCaptchaBody), 201)
+			f.app.cfg.Challenge = testChallenge{}
+			f.app.cfg.TurnstileSiteKey = "synthetic-site-key"
 			w := f.call(0, "POST", "/api/auth/register", registrationBody("manual@example.test"))
 			webStatus(t, w, 201)
 			if !strings.Contains(w.Body.String(), "管理员") {

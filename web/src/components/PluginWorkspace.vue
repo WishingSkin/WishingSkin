@@ -22,7 +22,7 @@ import { hasUnsavedForTag } from '../unsavedGuard'
 const props = defineProps<{ csrfToken: string; selectedId: string }>()
 const emit = defineEmits<{ updated: []; expired: []; navigate: [path: string] }>()
 const plugins = ref<PluginManifest[]>([])
-const pointsRules = ref<PointRules>({ enabled: false, dailyReward: 0, uploadCost: 0, characterCost: 0 })
+const pointsRules = ref<PointRules>({ enabled: false, dailyReward: 0, uploadCost: 0, characterCost: 0, initialPoints: 0 })
 const selected = computed(() => props.selectedId)
 const loading = ref(true)
 const busy = ref('')

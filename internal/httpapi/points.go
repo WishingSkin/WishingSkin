@@ -16,6 +16,7 @@ type pointRules struct {
 	DailyReward   int64 `json:"dailyReward"`
 	UploadCost    int64 `json:"uploadCost"`
 	CharacterCost int64 `json:"characterCost"`
+	InitialPoints int64 `json:"initialPoints"`
 }
 
 var (
@@ -87,7 +88,7 @@ func readPointRules(ctx context.Context, q interface {
 }
 
 func validPointRules(rules pointRules) bool {
-	for _, value := range []int64{rules.DailyReward, rules.UploadCost, rules.CharacterCost} {
+	for _, value := range []int64{rules.DailyReward, rules.UploadCost, rules.CharacterCost, rules.InitialPoints} {
 		if value < 0 || value > 1_000_000_000 {
 			return false
 		}
@@ -106,8 +107,8 @@ func (a *Server) updatePointRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Enabled                                *bool
-		DailyReward, UploadCost, CharacterCost *int64
+		Enabled                                               *bool
+		DailyReward, UploadCost, CharacterCost, InitialPoints *int64
 	}
 	if !decode(w, r, &body) {
 		return
@@ -116,7 +117,11 @@ func (a *Server) updatePointRules(w http.ResponseWriter, r *http.Request) {
 		failure(w, 400, "请填写全部积分规则")
 		return
 	}
-	rules := pointRules{*body.Enabled, *body.DailyReward, *body.UploadCost, *body.CharacterCost}
+	if body.InitialPoints != nil && (*body.InitialPoints < 0 || *body.InitialPoints > 1_000_000_000) {
+		failure(w, 400, "积分规则须为 0–1000000000 的整数")
+		return
+	}
+	rules := pointRules{Enabled: *body.Enabled, DailyReward: *body.DailyReward, UploadCost: *body.UploadCost, CharacterCost: *body.CharacterCost}
 	if !validPointRules(rules) {
 		failure(w, 400, "积分规则须为 0–1000000000 的整数")
 		return
@@ -127,12 +132,19 @@ func (a *Server) updatePointRules(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	old, err := readPointRules(r.Context(), tx, true)
+	if err == nil {
+		if body.InitialPoints != nil {
+			rules.InitialPoints = *body.InitialPoints
+		} else {
+			rules.InitialPoints = old.InitialPoints
+		}
+	}
 	if err == nil && old == rules {
 		w.WriteHeader(204)
 		return
 	}
 	if err == nil {
-		a.auditJSON(r.Context(), "points", map[string]any{"enabled": old.Enabled, "dailyReward": old.DailyReward, "uploadCost": old.UploadCost, "characterCost": old.CharacterCost}, map[string]any{"enabled": rules.Enabled, "dailyReward": rules.DailyReward, "uploadCost": rules.UploadCost, "characterCost": rules.CharacterCost})
+		a.auditJSON(r.Context(), "points", map[string]any{"enabled": old.Enabled, "dailyReward": old.DailyReward, "uploadCost": old.UploadCost, "characterCost": old.CharacterCost, "initialPoints": old.InitialPoints}, map[string]any{"enabled": rules.Enabled, "dailyReward": rules.DailyReward, "uploadCost": rules.UploadCost, "characterCost": rules.CharacterCost, "initialPoints": rules.InitialPoints})
 		raw, _ := json.Marshal(rules)
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE settings SET value=? WHERE setting_key='points_rules'"), string(raw))
 	}
