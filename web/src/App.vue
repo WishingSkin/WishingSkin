@@ -8,8 +8,12 @@ import AccountMenu from './components/AccountMenu.vue'
 import LoadingSkeleton from './components/LoadingSkeleton.vue'
 import NotFoundPage from './components/NotFoundPage.vue'
 import InterfaceIcon from './components/InterfaceIcon.vue'
-import { setInterfaceAppearance, applyInterfaceColors } from './interfaceAppearance'
+import { setInterfaceAppearance, applyInterfaceColors, applyCustomThemePack } from './interfaceAppearance'
 import HomepageContent from './components/HomepageContent.vue'
+import CollectionsView from './components/CollectionsView.vue'
+import CreatorProfileView from './components/CreatorProfileView.vue'
+import MojangImportDialog from './components/MojangImportDialog.vue'
+import OutfitsPanel from './components/OutfitsPanel.vue'
 import OIDCSignIn from './components/OIDCSignIn.vue'
 import OIDCConfirmation from './components/OIDCConfirmation.vue'
 import TOTPSettings from './components/TOTPSettings.vue'
@@ -30,7 +34,7 @@ import ResourceFilters from './components/ResourceFilters.vue'
 import UserToolsWorkspace from './components/UserToolsWorkspace.vue'
 import PluginFrontend from './components/PluginFrontend.vue'
 import { normalizeUserPlugins, type UserPluginEntry, type UserPluginFrontend } from './pluginModel'
-import { adminRoute, canonicalWorkspaceURL, isPagePath, isProtectedPath, libraryItemId, libraryItemPath, navigationRegion, normalizePath, resourcePath, userToolRoute } from './workspaceRoutes'
+import { adminRoute, canonicalWorkspaceURL, collectionSlug, creatorId, creatorPath, isPagePath, isProtectedPath, libraryItemId, libraryItemPath, navigationRegion, normalizePath, resourcePath, userToolRoute } from './workspaceRoutes'
 import AccountAccess from './components/AccountAccess.vue'
 import RegistrationSettings from './components/RegistrationSettings.vue'
 import Administration from './components/Administration.vue'
@@ -98,6 +102,10 @@ type AccountTab = 'dashboard' | 'profile' | 'points' | 'integration' | 'reports'
 const accountTab = ref<AccountTab>('dashboard')
 const publicHome = ref(true)
 const publicLibraryOpen = ref(false)
+const mojangImportOpen = ref(false)
+const activeCollectionSlug = computed(() => collectionSlug(routePath.value))
+const isCollectionsRoute = computed(() => routePath.value === '/collections' || !!activeCollectionSlug.value)
+const activeCreatorId = computed(() => creatorId(routePath.value))
 const materialTab = ref<'browse' | 'upload'>('browse')
 const materialKind = ref('')
 const routePath = ref(window.location.pathname || '/')
@@ -437,7 +445,8 @@ const userThemePack = ref('')
 const userFontPreset = ref('')
 const userParticlesPref = ref<'' | 'on' | 'off'>('')
 const effectiveThemePack = computed(() => (site.value.appearance.allowUserTheme && userThemePack.value) || site.value.appearance.themePack || 'default')
-const effectiveDarkOnly = computed(() => isDarkOnlyTheme(effectiveThemePack.value))
+const effectiveCustomThemePack = computed(() => site.value.customThemePacks?.find(p => p.id === effectiveThemePack.value))
+const effectiveDarkOnly = computed(() => isDarkOnlyTheme(effectiveThemePack.value, site.value.customThemePacks))
 const effectiveMCBiome = computed(() => isMCBiomeTheme(effectiveThemePack.value))
 const effectiveParticlesEnabled = computed(() => {
   if (!effectiveMCBiome.value) return false
@@ -510,6 +519,7 @@ watch(selectedTextureId, () => { editingTextureId.value = '' })
 function applyTheme(value: boolean) {
   const resolvedDark = effectiveDarkOnly.value ? true : value
   dark.value = resolvedDark
+  applyCustomThemePack(effectiveCustomThemePack.value, resolvedDark)
   applyInterfaceColors(resolvedDark)
   document.documentElement.dataset.theme = resolvedDark ? 'dark' : 'light'
   applyThemeTextures(effectiveThemePack.value, resolvedDark, site.value.themeAssets)
@@ -541,7 +551,7 @@ function toggleTheme() {
 }
 
 function setUserThemePack(value: string) {
-  const next = resolveUserThemePack(value)
+  const next = resolveUserThemePack(value, site.value.customThemePacks?.map(p => p.id))
   userThemePack.value = next
   try {
     if (next) localStorage.setItem('wishingskin-theme-pack', next)
@@ -778,6 +788,14 @@ function onUserToolMutated(kind: 'textures' | 'characters') {
   } else {
     void loadCharacters()
   }
+}
+
+function refreshAfterMojangImport() {
+  void Promise.all([loadTextures(), loadCharacters(), loadQuota()])
+}
+
+function refreshAfterOutfitApplied() {
+  void Promise.all([loadCharacters(), loadTextures()])
 }
 
 async function wearCollected(_texture: LibraryRecord) { await loadCharacters() }
@@ -1269,6 +1287,7 @@ onBeforeUnmount(() => {
   <FeedbackHost />
   <TexturePicker v-if="texturePicker && user && selected" :kind="texturePicker" :busy="actionBusy" @close="texturePicker = undefined" @select="pickTexture" @expired="expireSession" />
   <ApplyTextureDialog v-if="applyingTexture && user" :texture="applyingTexture" :csrf-token="csrfToken" @close="applyingTexture = undefined" @applied="loadCharacters" @expired="expireSession" />
+  <MojangImportDialog v-if="mojangImportOpen && user" :csrf-token="csrfToken" :characters="characters" :upload-cost="site.points.uploadCost" :points-enabled="site.points.enabled" :review-uploads="!!site.contentPolicy?.reviewUploads" @close="mojangImportOpen = false" @imported="refreshAfterMojangImport" @expired="expireSession" />
   <AppModal v-if="activeTextureAction && user" :title="t(activeTextureAction.frontend.label)" wide :confirm-close="activeTextureActionDirty ? dirtyModalConfirm : false" @close="activeTextureAction = null; activeTextureActionDirty = false">
     <PluginFrontend
       :key="`${activeTextureAction.plugin.id}:${activeTextureAction.frontend.id}:${activeTextureAction.texture.id}`"
@@ -1290,8 +1309,9 @@ onBeforeUnmount(() => {
       <a class="brand" href="/" :aria-label="t('{name} 首页', { name: site.name })" :title="site.name"><img v-if="site.appearance.logoImage" class="brand-logo" :src="site.appearance.logoImage" alt="" width="36" height="36" /><BrandMark v-else :size="36" /><span class="brand-name"><template v-if="site.name === 'WishingSkin'">Wishing<span class="brand-light">Skin</span></template><template v-else>{{ site.name }}</template></span></a>
       <div class="topbar-actions">
         <button class="topbar-link" :class="{ active: routePath === '/library' || !!libraryDetailId }" type="button" :aria-current="(routePath === '/library' || !!libraryDetailId) ? 'page' : undefined" @click="navigate('/library')"><InterfaceIcon name="library" />{{ t('公开库') }}</button>
+        <button class="topbar-link" :class="{ active: isCollectionsRoute }" type="button" :aria-current="isCollectionsRoute ? 'page' : undefined" @click="navigate('/collections')">{{ t('精选合集') }}</button>
         <NoticeCenter :notice="site.notice" :format="site.noticeFormat" :signed-in="!!user" :user-id="user?.id" :csrf-token="csrfToken" @navigate="navigate" @expired="expireSession" />
-        <AccountMenu :user="user" :avatar-version="avatarVersion" :dark="dark" :dark-only="effectiveDarkOnly" :mc-biome="effectiveMCBiome" :particles-enabled="effectiveParticlesEnabled" :allow-user-theme="!!site.appearance.allowUserTheme" :user-theme-pack="userThemePack" :user-font-preset="userFontPreset" :logout-busy="logoutBusy" @navigate="navigate" @theme="toggleTheme" @toggle-particles="toggleParticles" @update:theme-pack="setUserThemePack" @update:font-preset="setUserFontPreset" @logout="logout" />
+        <AccountMenu :user="user" :avatar-version="avatarVersion" :dark="dark" :dark-only="effectiveDarkOnly" :mc-biome="effectiveMCBiome" :particles-enabled="effectiveParticlesEnabled" :allow-user-theme="!!site.appearance.allowUserTheme" :user-theme-pack="userThemePack" :custom-theme-packs="site.customThemePacks" :user-font-preset="userFontPreset" :logout-busy="logoutBusy" @navigate="navigate" @theme="toggleTheme" @toggle-particles="toggleParticles" @update:theme-pack="setUserThemePack" @update:font-preset="setUserFontPreset" @logout="logout" />
       </div>
     </header>
 
@@ -1301,8 +1321,10 @@ onBeforeUnmount(() => {
 
     <main v-else-if="accessMode" class="access-layout"><AccountAccess :mode="accessMode" :token="linkToken" :site="site" :email="user?.email || email" :dark="dark" @back="navigate('/login'); linkToken = ''" @completed="accessCompleted" /></main>
 
-    <main v-else-if="!user && publicLibraryOpen" class="public-library-layout"><button class="secondary-button public-library-back" type="button" @click="navigate('/')">{{ t("返回主页") }}</button><TextureBrowser mode="library" csrf-token="" :detail-id="libraryDetailId" :wardrobe="[]" :wardrobe-busy="false" wardrobe-error="" @open-detail="id => navigate(libraryItemPath(id))" @login="navigate(libraryDetailId ? `/login?next=${encodeURIComponent(libraryItemPath(libraryDetailId))}` : '/login')" @upload="openUpload" /></main>
-    <main v-else-if="publicHome" class="public-home-page"><HomepageContent :homepage="site.homepage" :name="site.name" :tagline="site.tagline" :notice="site.notice" :notice-html="site.noticeHtml" :theme-pack="effectiveThemePack" :dark="dark" :mc-biome="effectiveMCBiome" :particles-enabled="effectiveParticlesEnabled" :theme-assets="site.themeAssets" @navigate="homepageLink" /></main>
+    <main v-else-if="isCollectionsRoute" class="public-library-layout"><CollectionsView :slug="activeCollectionSlug" @navigate="navigate" /></main>
+    <main v-else-if="activeCreatorId" class="public-library-layout"><CreatorProfileView :creator-id="activeCreatorId" @navigate="navigate" /></main>
+    <main v-else-if="!user && publicLibraryOpen" class="public-library-layout"><button class="secondary-button public-library-back" type="button" @click="navigate('/')">{{ t("返回主页") }}</button><TextureBrowser mode="library" csrf-token="" :detail-id="libraryDetailId" :wardrobe="[]" :wardrobe-busy="false" wardrobe-error="" @open-detail="id => navigate(libraryItemPath(id))" @open-creator="id => navigate(creatorPath(id))" @open-collections="navigate('/collections')" @login="navigate(libraryDetailId ? `/login?next=${encodeURIComponent(libraryItemPath(libraryDetailId))}` : '/login')" @upload="openUpload" /></main>
+    <main v-else-if="publicHome" class="public-home-page"><HomepageContent :homepage="site.homepage" :name="site.name" :tagline="site.tagline" :notice="site.notice" :notice-html="site.noticeHtml" :theme-pack="effectiveThemePack" :layout-preset="site.appearance.layoutPreset" :custom-pack="effectiveCustomThemePack" :dark="dark" :mc-biome="effectiveMCBiome" :particles-enabled="effectiveParticlesEnabled" :theme-assets="site.themeAssets" @navigate="homepageLink" /></main>
     <main v-else-if="!user" class="login-layout">
       <section class="welcome-panel" aria-labelledby="welcome-title">
         <div class="welcome-copy"><h1 id="welcome-title">{{ t("每个角色，") + ' ' }}<br>{{ t("都有专属外观。") }}</h1><p>{{ t("统一管理你的 Minecraft 角色、皮肤与披风，") }}<br class="desktop-break">{{ t("随时预览并通过外置登录接入游戏。") }}</p></div>
@@ -1378,7 +1400,7 @@ onBeforeUnmount(() => {
 
           <RegistrationSettings :site="site" :csrf-token="csrfToken" @updated="loadSite" @expired="expireSession" />
           </SettingsWorkspace></template></Administration>
-        <TextureBrowser v-if="page === 'wardrobe' || page === 'library'" :key="`${user.id}:${page}`" :mode="page" :csrf-token="csrfToken" :detail-id="page === 'library' ? libraryDetailId : ''" :wardrobe="wardrobe" :wardrobe-busy="wardrobeBusy" :wardrobe-error="wardrobeError" :texture-actions="allTextureActions" @open-detail="id => { if (page === 'library') navigate(libraryItemPath(id)) }" @refresh="loadWardrobe" @changed="loadWardrobe" @wear="wearCollected" @upload="openUpload" @plugin-action="activeTextureActionDirty = false; activeTextureAction = $event" @expired="expireSession" />
+        <TextureBrowser v-if="page === 'wardrobe' || page === 'library'" :key="`${user.id}:${page}`" :mode="page" :csrf-token="csrfToken" :detail-id="page === 'library' ? libraryDetailId : ''" :wardrobe="wardrobe" :wardrobe-busy="wardrobeBusy" :wardrobe-error="wardrobeError" :texture-actions="allTextureActions" @open-detail="id => { if (page === 'library') navigate(libraryItemPath(id)) }" @open-creator="id => navigate(creatorPath(id))" @open-collections="navigate('/collections')" @refresh="loadWardrobe" @changed="loadWardrobe" @wear="wearCollected" @upload="openUpload" @plugin-action="activeTextureActionDirty = false; activeTextureAction = $event" @expired="expireSession" />
         <template v-if="page === 'characters'">
           <div class="page-heading"><div><h1>{{ t("角色管理") }}</h1></div><button class="secondary-button" type="button" :disabled="charactersBusy || actionBusy" @click="loadCharacters">{{ charactersBusy ? t('正在刷新…') : t('刷新列表') }}</button></div>
 
@@ -1408,6 +1430,7 @@ onBeforeUnmount(() => {
               </details>
             </section>
             <section v-else class="empty-state panel"><span class="empty-character" aria-hidden="true"><InterfaceIcon name="empty-character" /></span><h2>{{ t("创建你的第一个角色") }}</h2><p>{{ t("创建后即可穿戴皮肤和披风，你也可以先去上传材质。") }}</p><button class="secondary-button" type="button" @click="navigate('/user/resources/upload')">{{ t("前往上传材质") }}</button></section>
+              <OutfitsPanel :csrf-token="csrfToken" :selected-character="selected" :textures="textures" :wardrobe="wardrobe" @applied="refreshAfterOutfitApplied" @expired="expireSession" />
             </div>
           </div>
         </template>
@@ -1451,7 +1474,7 @@ onBeforeUnmount(() => {
           <div v-show="materialTab === 'upload'" class="upload-workspace">
             <section class="material-panel panel" aria-labelledby="upload-title">
               <form class="upload-form" :class="{ 'drag-active': uploadDragActive }" @dragenter.prevent="onUploadDragEnter" @dragover.prevent @dragleave.prevent="onUploadDragLeave" @drop.prevent="onUploadDrop" @submit.prevent="uploadTexture"><fieldset :disabled="actionBusy">
-                <div class="management-heading"><div><h2 id="upload-title">{{ t("上传材质") }}</h2><p>{{ t("支持标准或纤细皮肤与披风，上传后可在列表中 3D 预览并应用；可将 PNG 拖入此处。") }}</p></div></div>
+                <div class="management-heading"><div><h2 id="upload-title">{{ t("上传材质") }}</h2><p>{{ t("支持标准或纤细皮肤与披风，上传后可在列表中 3D 预览并应用；可将 PNG 拖入此处。") }}</p></div><button type="button" class="secondary-button" :disabled="actionBusy" @click="mojangImportOpen = true">{{ t('从正版玩家名导入') }}</button></div>
                 <div class="upload-controls"><label class="binding-field"><span>{{ t("类型") }}</span><select v-model="uploadKind" :aria-label="t('类型')" @change="uploadModel = 'default'"><option value="skin">{{ t("皮肤") }}</option><option value="cape">{{ t("披风") }}</option></select></label><label v-if="uploadKind === 'skin'" class="binding-field"><span>{{ t("手臂模型") }}</span><select v-model="uploadModel" :aria-label="t('手臂模型')"><option value="default">{{ t("标准手臂") }}</option><option value="slim">{{ t("纤细手臂") }}</option></select></label><label class="binding-field"><span>{{ t("名称") }}</span><input v-model="uploadName" maxlength="255" :placeholder="uploadNamePlaceholder" /></label><label class="binding-field"><span>{{ t("PNG 文件") }}</span><input ref="uploadInput" type="file" accept="image/png,.png" @change="uploadFile = ($event.target as HTMLInputElement).files?.[0] || null" /></label></div>
                 <p v-if="uploadPrecheck" class="upload-file-check" :class="{ 'form-error': !uploadPrecheck.ok }" role="status">{{ uploadPrecheck.text }}</p>
                 <label class="binding-field"><span>{{ t('分类') }}</span><select v-model="uploadCategory"><option value="">{{ t('未分类') }}</option><option v-for="category in site.contentPolicy?.categories || []" :key="category">{{ category }}</option></select></label><label class="binding-field"><span>{{ t('标签') }}</span><input v-model="uploadTags" maxlength="260" :placeholder="t('用逗号分隔')" /></label><label class="binding-field description-field"><span>{{ t("描述") }} <small>{{ descriptionLength }}/200</small></span><textarea v-model="uploadDescription" rows="3" :placeholder="t('简单介绍这份材质（可选）')"></textarea></label>

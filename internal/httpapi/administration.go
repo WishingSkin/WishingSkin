@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -111,6 +114,8 @@ type adminUser struct {
 	Score                string `json:"score"`
 	CharacterLimit       *int64 `json:"characterLimit"`
 	CharacterCount       int64  `json:"characterCount"`
+	MinecraftLinked      bool   `json:"minecraftLinked"`
+	CreatedAt            int64  `json:"createdAt"`
 }
 
 func (a *Server) adminOverview(w http.ResponseWriter, r *http.Request) {
@@ -211,19 +216,61 @@ func (a *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 		failure(w, 400, "搜索内容不能超过 255 个字符")
 		return
 	}
-	where := ""
+	q := r.URL.Query()
+	var clauses []string
 	args := []any{}
 	if query != "" {
-		id, _ := strconv.ParseInt(query, 10, 64)
-		where = " WHERE u.id=? OR POSITION(? IN LOWER(u.email))>0 OR POSITION(? IN u.nickname)>0"
-		args = append(args, id, strings.ToLower(query), query)
+		low := strings.ToLower(query)
+		if id, err := strconv.ParseInt(query, 10, 64); err == nil {
+			clauses = append(clauses, "(u.id=? OR POSITION(? IN LOWER(u.email))>0 OR POSITION(? IN LOWER(u.nickname))>0 OR EXISTS (SELECT 1 FROM characters c WHERE c.user_id=u.id AND POSITION(? IN c.name_key)>0))")
+			args = append(args, id, low, low, low)
+		} else {
+			clauses = append(clauses, "(POSITION(? IN LOWER(u.email))>0 OR POSITION(? IN LOWER(u.nickname))>0 OR EXISTS (SELECT 1 FROM characters c WHERE c.user_id=u.id AND POSITION(? IN c.name_key)>0))")
+			args = append(args, low, low, low)
+		}
+	}
+	switch q.Get("role") {
+	case "":
+	case "admin":
+		clauses = append(clauses, "u.permission>=2")
+	case "user":
+		clauses = append(clauses, "u.permission<2")
+	default:
+		failure(w, 400, "角色筛选无效")
+		return
+	}
+	switch q.Get("status") {
+	case "":
+	case "banned":
+		clauses = append(clauses, "u.banned=TRUE")
+	case "unverified":
+		clauses = append(clauses, "COALESCE(s.verification_required,FALSE)=TRUE AND COALESCE(s.email_verified,FALSE)=FALSE")
+	case "active":
+		clauses = append(clauses, "u.banned=FALSE AND (COALESCE(s.verification_required,FALSE)=FALSE OR COALESCE(s.email_verified,FALSE)=TRUE)")
+	default:
+		failure(w, 400, "状态筛选无效")
+		return
+	}
+	switch q.Get("minecraft") {
+	case "":
+	case "linked":
+		clauses = append(clauses, "EXISTS (SELECT 1 FROM minecraft_verifications mv WHERE mv.user_id=u.id)")
+	case "unlinked":
+		clauses = append(clauses, "NOT EXISTS (SELECT 1 FROM minecraft_verifications mv WHERE mv.user_id=u.id)")
+	default:
+		failure(w, 400, "正版筛选无效")
+		return
+	}
+	where := ""
+	if len(clauses) > 0 {
+		where = " WHERE " + strings.Join(clauses, " AND ")
 	}
 	var total int64
-	if err := a.s.DB.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*) FROM users u"+where), args...).Scan(&total); err != nil {
+	if err := a.s.DB.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*) FROM users u LEFT JOIN account_states s ON s.user_id=u.id"+where), args...).Scan(&total); err != nil {
 		failure(w, 503, "暂时无法读取用户列表")
 		return
 	}
-	rows, err := a.s.DB.QueryContext(r.Context(), a.s.Bind("SELECT u.id,u.email,u.nickname,u.permission>=2,u.banned,COALESCE(s.email_verified,FALSE),COALESCE(s.verification_required,FALSE),u.score,u.character_limit,(SELECT COUNT(*) FROM characters c WHERE c.user_id=u.id) FROM users u LEFT JOIN account_states s ON s.user_id=u.id"+where+" ORDER BY u.id LIMIT ? OFFSET ?"), append(args, size, (page-1)*size)...)
+	rows, err := a.s.DB.QueryContext(r.Context(), a.s.Bind("SELECT u.id,u.email,u.nickname,u.permission>=2,u.banned,COALESCE(s.email_verified,FALSE),COALESCE(s.verification_required,FALSE),u.score,u.character_limit,(SELECT COUNT(*) FROM characters c WHERE c.user_id=u.id),EXISTS (SELECT 1 FROM minecraft_verifications mv WHERE mv.user_id=u.id),u.created_at FROM users u LEFT JOIN account_states s ON s.user_id=u.id"+where+" ORDER BY u.id LIMIT ? OFFSET ?"), append(args, size, (page-1)*size)...)
 	if err != nil {
 		failure(w, 503, "暂时无法读取用户列表")
 		return
@@ -234,7 +281,7 @@ func (a *Server) adminUsers(w http.ResponseWriter, r *http.Request) {
 		var item adminUser
 		var id, score int64
 		var charLimit sql.NullInt64
-		if err := rows.Scan(&id, &item.Email, &item.Nickname, &item.IsAdmin, &item.Banned, &item.EmailVerified, &item.VerificationRequired, &score, &charLimit, &item.CharacterCount); err != nil {
+		if err := rows.Scan(&id, &item.Email, &item.Nickname, &item.IsAdmin, &item.Banned, &item.EmailVerified, &item.VerificationRequired, &score, &charLimit, &item.CharacterCount, &item.MinecraftLinked, &item.CreatedAt); err != nil {
 			failure(w, 503, "暂时无法读取用户列表")
 			return
 		}
@@ -540,43 +587,92 @@ type adminEvent struct {
 }
 
 func adminEventFilter(w http.ResponseWriter, r *http.Request) (string, []any, bool) {
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	q := r.URL.Query()
+	query := strings.TrimSpace(q.Get("q"))
 	if utf8.RuneCountInString(query) > 255 {
 		failure(w, 400, "搜索内容不能超过 255 个字符")
 		return "", nil, false
 	}
-	if query == "" {
-		return "", nil, true
-	}
-	identifierOnly := strings.HasPrefix(query, "#")
-	query = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(query, "#")))
-	if query == "" {
-		return " WHERE 1=0", nil, true
-	}
-	where := " WHERE POSITION(? IN LOWER(target_id))>0"
-	args := []any{query}
-	if id, err := strconv.ParseInt(query, 10, 64); err == nil {
-		where += " OR actor_id=?"
-		args = append(args, id)
-	}
-	if !identifierOnly {
-		where += " OR POSITION(? IN LOWER(action))>0 OR POSITION(? IN LOWER(target_type))>0"
-		args = append(args, query, query)
-		for _, group := range []struct{ name, column string }{{"actions", "action"}, {"targets", "target_type"}, {"settings", "target_id"}} {
-			for _, key := range adminEventLabelMatches(group.name, query) {
-				if group.name == "settings" {
-					where += " OR (target_type='site' AND target_id=?)"
-				} else {
-					where += " OR " + group.column + "=?"
+	var clauses []string
+	args := []any{}
+	if query != "" {
+		identifierOnly := strings.HasPrefix(query, "#")
+		norm := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(query, "#")))
+		if norm == "" {
+			return " WHERE 1=0", nil, true
+		}
+		sub := "POSITION(? IN LOWER(target_id))>0"
+		args = append(args, norm)
+		if id, err := strconv.ParseInt(norm, 10, 64); err == nil {
+			sub += " OR actor_id=?"
+			args = append(args, id)
+		}
+		if !identifierOnly {
+			sub += " OR POSITION(? IN LOWER(action))>0 OR POSITION(? IN LOWER(target_type))>0"
+			args = append(args, norm, norm)
+			for _, group := range []struct{ name, column string }{{"actions", "action"}, {"targets", "target_type"}, {"settings", "target_id"}} {
+				for _, key := range adminEventLabelMatches(group.name, norm) {
+					if group.name == "settings" {
+						sub += " OR (target_type='site' AND target_id=?)"
+					} else {
+						sub += " OR " + group.column + "=?"
+					}
+					args = append(args, key)
 				}
-				args = append(args, key)
+			}
+			if strings.Contains("本机初始化", norm) || strings.Contains("local initialization", norm) {
+				sub += " OR actor_id=0"
 			}
 		}
-		if strings.Contains("本机初始化", query) || strings.Contains("local initialization", query) {
-			where += " OR actor_id=0"
-		}
+		clauses = append(clauses, "("+sub+")")
 	}
-	return where, args, true
+	if raw := strings.TrimSpace(q.Get("from")); raw != "" {
+		ts, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ts < 0 {
+			failure(w, 400, "起始时间参数无效")
+			return "", nil, false
+		}
+		clauses = append(clauses, "created_at>=?")
+		args = append(args, ts)
+	}
+	if raw := strings.TrimSpace(q.Get("to")); raw != "" {
+		ts, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || ts < 0 {
+			failure(w, 400, "结束时间参数无效")
+			return "", nil, false
+		}
+		clauses = append(clauses, "created_at<=?")
+		args = append(args, ts)
+	}
+	if action := strings.TrimSpace(q.Get("action")); action != "" {
+		if utf8.RuneCountInString(action) > 128 {
+			failure(w, 400, "操作类型无效")
+			return "", nil, false
+		}
+		clauses = append(clauses, "action=?")
+		args = append(args, action)
+	}
+	if targetType := strings.TrimSpace(q.Get("targetType")); targetType != "" {
+		if utf8.RuneCountInString(targetType) > 64 {
+			failure(w, 400, "目标类型无效")
+			return "", nil, false
+		}
+		clauses = append(clauses, "target_type=?")
+		args = append(args, targetType)
+	}
+	if raw := strings.TrimSpace(q.Get("actorId")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id < 0 {
+			failure(w, 400, "操作者编号无效")
+			return "", nil, false
+		}
+		clauses = append(clauses, "actor_id=?")
+		args = append(args, id)
+	}
+	if len(clauses) == 0 {
+		return "", nil, true
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args, true
 }
 
 func (a *Server) adminEvents(w http.ResponseWriter, r *http.Request) {
@@ -635,7 +731,16 @@ func csvCell(value string) string {
 const adminEventSelect = "SELECT event_id,actor_id,action,target_type,target_id,created_at,COALESCE((SELECT details_json FROM admin_event_changes c WHERE c.event_id=admin_events.event_id),'[]') FROM admin_events"
 
 func (a *Server) exportAdminEvents(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.adminRead(w, r); !ok {
+	actor, ok := a.adminRead(w, r)
+	if !ok {
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "json" {
+		failure(w, 400, "导出格式仅支持 csv 或 json")
 		return
 	}
 	where, args, ok := adminEventFilter(w, r)
@@ -648,6 +753,50 @@ func (a *Server) exportAdminEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer rows.Close()
+	if format == "json" {
+		items := []adminEvent{}
+		for rows.Next() {
+			var item adminEvent
+			var actorID int64
+			var details string
+			if err := rows.Scan(&item.ID, &actorID, &item.Action, &item.TargetType, &item.TargetID, &item.CreatedAt, &details); err != nil {
+				failure(w, 503, "暂时无法导出管理记录")
+				return
+			}
+			item.ActorID = strconv.FormatInt(actorID, 10)
+			if err := json.Unmarshal([]byte(details), &item.Changes); err != nil {
+				item.Changes = nil
+			}
+			items = append(items, item)
+		}
+		if rows.Err() != nil {
+			failure(w, 503, "暂时无法导出管理记录")
+			return
+		}
+		eventsBytes, _ := json.Marshal(items)
+		sum := sha256.Sum256(eventsBytes)
+		q := r.URL.Query()
+		payload := map[string]any{
+			"formatVersion": 1,
+			"exportedAt":    time.Now().UTC().Format(time.RFC3339),
+			"exportedBy":    strconv.FormatInt(actor.ID, 10),
+			"filters": map[string]string{
+				"q":          q.Get("q"),
+				"from":       q.Get("from"),
+				"to":         q.Get("to"),
+				"action":     q.Get("action"),
+				"targetType": q.Get("targetType"),
+				"actorId":    q.Get("actorId"),
+			},
+			"total":  len(items),
+			"sha256": hex.EncodeToString(sum[:]),
+			"events": items,
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="wishingskin-audit-export.json"`)
+		_ = json.NewEncoder(w).Encode(payload)
+		return
+	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="wishingskin-admin-events.csv"`)
 	writer := csv.NewWriter(w)
@@ -657,11 +806,11 @@ func (a *Server) exportAdminEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	for rows.Next() {
 		var id, action, targetType, targetID, details string
-		var actor, created int64
-		if err := rows.Scan(&id, &actor, &action, &targetType, &targetID, &created, &details); err != nil {
+		var actorID, created int64
+		if err := rows.Scan(&id, &actorID, &action, &targetType, &targetID, &created, &details); err != nil {
 			return
 		}
-		if err := writer.Write([]string{csvCell(id), fmt.Sprintf("%d", actor), csvCell(action), csvCell(targetType), csvCell(targetID), fmt.Sprintf("%d", created), csvCell(details)}); err != nil {
+		if err := writer.Write([]string{csvCell(id), fmt.Sprintf("%d", actorID), csvCell(action), csvCell(targetType), csvCell(targetID), fmt.Sprintf("%d", created), csvCell(details)}); err != nil {
 			return
 		}
 	}

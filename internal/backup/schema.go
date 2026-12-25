@@ -10,7 +10,7 @@ type table struct {
 // i/b/s are integer/boolean/string; uppercase permits NULL. Order is also the
 // dependency order used by restore. Credentials are deliberately absent.
 var tables = []table{
-	{"users", "id,email,email_key,nickname,password_hash,password_method,password_salt,score,permission,banned,character_limit", "issssssiibI", "id"},
+	{"users", "id,email,email_key,nickname,password_hash,password_method,password_salt,score,permission,banned,character_limit,created_at", "issssssiibIi", "id"},
 	{"user_passkeys", "credential_id,user_id,name,public_key_cose,alg,sign_count,transports,backup_eligible,backup_state,created_at,last_used_at", "sissiisbbii", "credential_id"},
 	{"user_security_preferences", "user_id,two_factor_enabled,preferred_second_factor,security_onboarding_dismissed", "ibsb", "user_id"},
 	{"user_notifications", "notification_id,user_id,kind,title,body,link,read_at,created_at", "sissssii", "notification_id"},
@@ -22,6 +22,11 @@ var tables = []table{
 	{"characters", "id,user_id,uuid,name,name_key,skin_hash,cape_hash,model", "iissssss", "id"},
 	{"wardrobe", "user_id,record_id,display_name,collected_at", "issi", "user_id,record_id"},
 	{"texture_likes", "user_id,record_id,created_at", "isi", "user_id,record_id"},
+	{"character_outfits", "outfit_id,user_id,name,skin_record_id,skin_model,cape_record_id,created_at,updated_at", "sissssii", "outfit_id"},
+	{"texture_collections", "collection_id,slug,title,description,cover_record_id,created_by,is_featured,sort_order,created_at,updated_at", "sssssIbiii", "collection_id"},
+	{"texture_collection_items", "collection_id,record_id,sort_order,added_at", "ssii", "collection_id,record_id"},
+	{"custom_theme_packs", "pack_id,version,name_zh,name_en,dark_only,manifest_json,assets_version,source_plugin_id,created_at,updated_at", "ssssbsssii", "pack_id"},
+	{"custom_theme_pack_assets", "pack_id,asset_key,content_type,data_base64", "ssss", "pack_id,asset_key"},
 	{"account_states", "user_id,email_verified,verification_required", "ibb", "user_id"},
 	{"user_profiles", "user_id,avatar_mode,character_uuid,avatar_image", "isss", "user_id"},
 	{"user_totp", "user_id,secret_encrypted,enabled,created_at,last_used_step", "isbii", "user_id"},

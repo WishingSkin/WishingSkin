@@ -1,17 +1,18 @@
 <script setup lang="ts">
 import { feedbackRef, confirmAction } from '../feedback'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import type { Appearance, PublicThemeAssets, PublicThemeFont } from '../accountTypes'
-import { t } from '../i18n'
+import type { Appearance, PublicThemeAssets, PublicThemeFont, PublicThemePack } from '../accountTypes'
+import { locale, t } from '../i18n'
 import { imageData } from './imageInput'
 import { cloneAdvanced } from '../interfaceAppearance'
 import { settingsSnapshot } from '../settingsDraft'
-import { defaultThemeMeta, fontPresets, fontScopes, themePackById, themePackGroups } from '../themePacks'
+import { defaultThemeMeta, fontPresets, fontScopes, layoutPresets, themePackById, themePackGroups } from '../themePacks'
 import { resolveTextureUrl } from '../themeTextures'
 import BrandMark from './BrandMark.vue'
 
 const props = defineProps<{
   appearance: Appearance
+  customThemePacks?: PublicThemePack[]
   themeAssets?: PublicThemeAssets
   themeFont?: PublicThemeFont
   csrfToken: string
@@ -23,6 +24,7 @@ function cloneDraft() {
   return {
     ...props.appearance,
     themePack: props.appearance.themePack || 'default',
+    layoutPreset: props.appearance.layoutPreset || 'default',
     surfaceEffect: props.appearance.surfaceEffect || 'solid',
     surfaceOpacity: props.appearance.surfaceOpacity || 0,
     surfaceBlur: props.appearance.surfaceBlur || 0,
@@ -50,12 +52,72 @@ const busy = ref(false)
 const imageBusy = ref(false)
 const assetsBusy = ref(false)
 const fontBusy = ref(false)
+const themePackBusy = ref(false)
 const assetInput = ref<HTMLInputElement | null>(null)
 const fontInput = ref<HTMLInputElement | null>(null)
+const themePackInput = ref<HTMLInputElement | null>(null)
 const error = feedbackRef('error')
 const message = feedbackRef('success')
 
-const currentPackMeta = computed(() => themePackById[draft.value.themePack] || defaultThemeMeta)
+const currentPackMeta = computed(() => {
+  const custom = props.customThemePacks?.find(p => p.id === draft.value.themePack)
+  if (custom) return { ...defaultThemeMeta, label: locale.value === 'en' ? custom.nameEn : custom.nameZh, darkOnly: Boolean(custom.darkOnly) }
+  return themePackById[draft.value.themePack] || defaultThemeMeta
+})
+
+async function uploadThemePack(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file || themePackBusy.value) return
+  themePackBusy.value = true; error.value = ''; message.value = ''
+  try {
+    const form = new FormData()
+    form.set('file', file)
+    const response = await fetch('/api/admin/theme-packs', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': props.csrfToken },
+      body: form,
+    })
+    if (response.status === 401) { emit('expired'); return }
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) { error.value = data.error || '主题包导入失败'; return }
+    message.value = '主题包已导入。'
+    emit('updated')
+  } catch {
+    error.value = '上传过程中发生网络错误，请检查连接后重试。'
+  } finally {
+    themePackBusy.value = false
+    if (themePackInput.value) themePackInput.value.value = ''
+  }
+}
+
+async function removeThemePack(pack: PublicThemePack) {
+  if (themePackBusy.value) return
+  if (!await confirmAction({ title: t('卸载主题包'), message: `${locale.value === 'en' ? pack.nameEn : pack.nameZh} (${pack.id})?`, danger: true })) return
+  themePackBusy.value = true; error.value = ''; message.value = ''
+  try {
+    const response = await fetch(`/api/admin/theme-packs/${encodeURIComponent(pack.id)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': props.csrfToken },
+    })
+    if (response.status === 401) { emit('expired'); return }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      error.value = data.error || '暂时无法卸载主题包'
+      return
+    }
+    if (draft.value.themePack === pack.id) draft.value.themePack = 'default'
+    emit('updated')
+  } finally {
+    themePackBusy.value = false
+  }
+}
+
+function exportCurrentThemePack() {
+  window.open(`/api/admin/theme-packs/export?id=custom.exported-theme`, '_blank', 'noopener')
+}
 const previewTileKeys = computed(() => {
   const keys = currentPackMeta.value.textures?.previewKeys
   if (keys?.length) return keys
@@ -317,6 +379,60 @@ defineExpose({ draft, dirty, busy: computed(() => busy.value || imageBusy.value 
                 <span class="theme-pack-scenes">{{ option.darkOnly ? t(option.darkScene) : `${t(option.lightScene)} / ${t(option.darkScene)}` }}</span>
               </button>
             </div>
+          </div>
+          <div class="theme-pack-group">
+            <h4>{{ t('自定义与扩展主题') }}</h4>
+            <div v-if="customThemePacks?.length" class="theme-pack-grid">
+              <div v-for="cp in customThemePacks" :key="cp.id" class="theme-pack-card-wrap">
+                <button
+                  type="button"
+                  class="theme-pack-card"
+                  :class="{ selected: draft.themePack === cp.id }"
+                  role="radio"
+                  :aria-checked="draft.themePack === cp.id"
+                  @click="draft.themePack = cp.id"
+                >
+                  <span class="theme-pack-swatches" aria-hidden="true">
+                    <span class="theme-pack-swatch-half" :style="{ background: cp.swatches[0] }"><span class="theme-pack-swatch-dot" :style="{ background: cp.swatches[1] }"></span></span>
+                    <span class="theme-pack-swatch-half" :style="{ background: cp.swatches[2] }"><span class="theme-pack-swatch-dot" :style="{ background: cp.swatches[3] }"></span></span>
+                  </span>
+                  <span class="theme-pack-head">
+                    <strong>{{ locale === 'en' ? cp.nameEn : cp.nameZh }}</strong>
+                    <span v-if="cp.darkOnly" class="theme-pack-badge">{{ t('仅深色') }}</span>
+                    <span v-if="cp.sourcePluginId" class="theme-pack-badge">{{ t('由插件提供') }}</span>
+                  </span>
+                  <span class="theme-pack-scenes">{{ cp.id }} v{{ cp.version }}</span>
+                </button>
+                <button v-if="!cp.sourcePluginId" type="button" class="text-button danger-text" :disabled="themePackBusy" @click="removeThemePack(cp)">{{ t('卸载主题包') }}</button>
+              </div>
+            </div>
+            <p v-else class="password-rule">{{ t('暂无自定义主题包。') }}</p>
+            <div class="theme-resource-actions">
+              <label class="secondary-button" :aria-disabled="themePackBusy">
+                {{ t('导入主题包 (.wstheme.zip)') }}
+                <input ref="themePackInput" type="file" accept=".zip" class="sr-only" :disabled="themePackBusy" @change="uploadThemePack" />
+              </label>
+              <button type="button" class="secondary-button" :disabled="themePackBusy" @click="exportCurrentThemePack">{{ t('导出当前配色为主题包') }}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="layout-preset-picker" role="radiogroup" :aria-label="t('首页布局预设')">
+          <h4>{{ t('首页布局预设') }}</h4>
+          <div class="theme-pack-grid">
+            <button
+              v-for="lp in layoutPresets"
+              :key="lp.value"
+              type="button"
+              class="theme-pack-card"
+              :class="{ selected: (draft.layoutPreset || 'default') === lp.value }"
+              role="radio"
+              :aria-checked="(draft.layoutPreset || 'default') === lp.value"
+              @click="draft.layoutPreset = lp.value"
+            >
+              <span class="theme-pack-head"><strong>{{ t(lp.label) }}</strong></span>
+              <span class="theme-pack-scenes">{{ t(lp.description) }}</span>
+            </button>
           </div>
         </div>
 

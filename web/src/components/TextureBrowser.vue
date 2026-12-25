@@ -15,7 +15,7 @@ import type { UserPluginEntry, UserPluginFrontend } from '../pluginModel'
 import { locale, t } from '../i18n'
 
 const props = defineProps<{ mode: 'library' | 'wardrobe'; csrfToken: string; detailId?: string; wardrobe: LibraryRecord[]; wardrobeBusy: boolean; wardrobeError: string; textureActions?: { plugin: UserPluginEntry; frontend: UserPluginFrontend }[] }>()
-const emit = defineEmits<{ changed: []; refresh: []; wear: [texture: LibraryRecord]; openDetail: [id: string]; login: []; upload: []; expired: []; pluginAction: [item: { plugin: UserPluginEntry; frontend: UserPluginFrontend; texture: TextureRecord }] }>()
+const emit = defineEmits<{ changed: []; refresh: []; wear: [texture: LibraryRecord]; openDetail: [id: string]; openCreator: [id: string]; openCollections: []; login: []; upload: []; expired: []; pluginAction: [item: { plugin: UserPluginEntry; frontend: UserPluginFrontend; texture: TextureRecord }] }>()
 const records = ref<LibraryRecord[]>([])
 const loading = ref(false)
 const loadError = feedbackRef('error')
@@ -250,7 +250,7 @@ onBeforeUnmount(() => { active = false; request?.abort(); detailRequest?.abort()
 
 <template>
   <section class="texture-browser">
-    <div class="page-heading"><div><h1>{{ mode === 'library' ? t('公开库') : t('我的衣柜') }}</h1></div><div class="page-heading-actions"><button v-if="mode === 'library'" type="button" class="primary-button" @click="emit('upload')">{{ t('上传材质') }}</button><button type="button" class="secondary-button" :disabled="pending || busy" @click="load">{{ pending ? t('正在刷新…') : t('刷新列表') }}</button></div></div>
+    <div class="page-heading"><div><h1>{{ mode === 'library' ? t('公开库') : t('我的衣柜') }}</h1></div><div class="page-heading-actions"><button v-if="mode === 'library'" type="button" class="secondary-button" @click="emit('openCollections')">{{ t('精选合集') }}</button><button v-if="mode === 'library'" type="button" class="primary-button" @click="emit('upload')">{{ t('上传材质') }}</button><button type="button" class="secondary-button" :disabled="pending || busy" @click="load">{{ pending ? t('正在刷新…') : t('刷新列表') }}</button></div></div>
     <ResourceFilters v-model:query="query" v-model:kind="kind" :label="mode === 'library' ? '搜索公开库' : '搜索我的衣柜'" :placeholder="mode === 'library' ? '搜索材质名称' : '收藏名或材质名称'" :active-filters="Number(!!category) + Number(!!tag) + Number(sort !== 'name')" :busy="pending" @search="search">
       <template v-if="mode === 'library'" #extra>
         <label class="binding-field"><span>{{ t('分类') }}</span><input v-model="category" maxlength="32" :placeholder="t('输入分类')" /></label>
@@ -291,7 +291,7 @@ onBeforeUnmount(() => { active = false; request?.abort(); detailRequest?.abort()
         <div v-if="selected" class="material-preview">
           <div class="material-preview-heading"><h2 id="browser-preview-title">{{ t("材质预览") }}</h2><span>{{ selected.public ? t('公开') : t('未公开') }}</span></div>
           <CharacterViewer :key="selected.id" :name="label(selected)" :model="selected.kind === 'skin' ? selected.model : 'default'" :skin-hash="selected.kind === 'skin' ? selected.fileHash : ''" :cape-hash="selected.kind === 'cape' ? selected.fileHash : ''" @fallback="fallback = selected.id" />
-          <div class="material-description"><h3>{{ label(selected) }}</h3><p v-if="mode === 'wardrobe' && selected.displayName !== selected.name">{{ t("原名：") }}{{ selected.name }}</p><p>{{ selected.description || t('暂无描述。') }}</p><p>{{ t("上传者：") }}{{ selected.ownerName || t('归属未知') }} / {{ t('{count} 人点赞', { count: selected.likeCount ?? 0 }) }} / {{ t('{count} 人收藏', { count: selected.collectionCount }) }}<template v-if="formatDate(selected.createdAt)"> / {{ t('上传于 {date}', { date: formatDate(selected.createdAt) }) }}</template></p><button v-if="mode === 'library' && selected.ownerId" class="text-button uploader-link" type="button" @click="filterOwner(selected)">{{ t("查看此上传者的材质") }}</button></div>
+          <div class="material-description"><h3>{{ label(selected) }}</h3><p v-if="mode === 'wardrobe' && selected.displayName !== selected.name">{{ t("原名：") }}{{ selected.name }}</p><p>{{ selected.description || t('暂无描述。') }}</p><p>{{ t("上传者：") }}{{ selected.ownerName || t('归属未知') }} / {{ t('{count} 人点赞', { count: selected.likeCount ?? 0 }) }} / {{ t('{count} 人收藏', { count: selected.collectionCount }) }}<template v-if="formatDate(selected.createdAt)"> / {{ t('上传于 {date}', { date: formatDate(selected.createdAt) }) }}</template></p><div class="uploader-links"><button v-if="mode === 'library' && selected.ownerId" class="text-button uploader-link" type="button" @click="filterOwner(selected)">{{ t("查看此上传者的材质") }}</button><button v-if="mode === 'library' && selected.ownerId" class="text-button uploader-link" type="button" @click="emit('openCreator', selected.ownerId)">{{ t('查看作者主页') }}</button></div></div>
           <div class="material-editing">
             <div class="material-social-actions">
               <button

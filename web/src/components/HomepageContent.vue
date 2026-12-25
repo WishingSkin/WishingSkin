@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { HomepageSettings, PublicThemeAssets } from '../accountTypes'
+import type { HomepageSettings, PublicThemeAssets, PublicThemePack } from '../accountTypes'
 import type { LibraryRecord } from '../textureTypes'
+import type { LayoutPreset } from '../themePacks'
 import HomepageIcon from './HomepageIcon.vue'
 import BiomeParticles from './BiomeParticles.vue'
 import ModelThumbnail from './ModelThumbnail.vue'
@@ -16,13 +17,16 @@ const props = defineProps<{
   noticeHtml: string
   preview?: boolean
   themePack?: string
+  layoutPreset?: LayoutPreset
+  customPack?: PublicThemePack
   dark?: boolean
   mcBiome?: boolean
   particlesEnabled?: boolean
   themeAssets?: PublicThemeAssets
 }>()
 const emit = defineEmits<{ navigate: [event: MouseEvent, href: string] }>()
-const background = computed(() => props.homepage.background?.image || props.homepage.background?.imageUrl || '')
+const customScene = computed(() => props.customPack ? (props.dark ? (props.customPack.darkSceneUrl || props.customPack.lightSceneUrl || '') : (props.customPack.lightSceneUrl || props.customPack.darkSceneUrl || '')) : '')
+const background = computed(() => props.homepage.background?.image || props.homepage.background?.imageUrl || customScene.value || '')
 const useScene = computed(() => Boolean(props.mcBiome && !background.value && !props.preview))
 const scrollProgress = ref(0)
 const showcaseFeeds = ref<Record<string, LibraryRecord[]>>({})
@@ -89,7 +93,7 @@ function follow(event: MouseEvent, href: string) {
 }
 </script>
 <template>
-  <div class="homepage-surface" :class="{ 'has-background': !!background, 'is-preview': preview, 'mc-scene': useScene, 'mc-scene-dark': useScene && !!dark }" :style="style">
+  <div class="homepage-surface" :data-layout-preset="layoutPreset || 'default'" :class="{ 'has-background': !!background, 'is-preview': preview, 'mc-scene': useScene, 'mc-scene-dark': useScene && !!dark }" :style="style">
     <div v-if="useScene" class="homepage-scene-backdrop" aria-hidden="true">
       <div class="homepage-scene-stage">
         <div class="homepage-scene-layer scene-surface"></div>

@@ -122,6 +122,14 @@ func (a *Server) publicLibrary(w http.ResponseWriter, r *http.Request) {
 		where += " AND POSITION(? IN m.tags)>0"
 		args = append(args, string(raw))
 	}
+	if col := strings.ToLower(strings.TrimSpace(q.Get("collection"))); col != "" {
+		if !collectionSlugPattern.MatchString(col) || len(col) > 64 {
+			failure(w, 400, "合集标识无效")
+			return
+		}
+		where += " AND EXISTS (SELECT 1 FROM texture_collection_items ci JOIN texture_collections tc ON tc.collection_id=ci.collection_id WHERE ci.record_id=r.record_id AND tc.slug=?)"
+		args = append(args, col)
+	}
 	order := "r.name,r.record_id"
 	var orderArgs []any
 	switch q.Get("sort") {

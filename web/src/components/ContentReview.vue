@@ -27,6 +27,38 @@ const loading = ref(false)
 const error = feedbackRef('error')
 const pending = ref<{ item: TextureRecord; state: 'approved' | 'rejected' }>()
 const reason = ref('')
+const selectedIds = ref<string[]>([])
+const allSelected = computed(() => items.value.length > 0 && items.value.every(i => selectedIds.value.includes(i.id)))
+function toggleSelectAll() {
+  if (allSelected.value) selectedIds.value = []
+  else selectedIds.value = items.value.map(i => i.id)
+}
+function toggleSelect(id: string) {
+  if (selectedIds.value.includes(id)) selectedIds.value = selectedIds.value.filter(x => x !== id)
+  else selectedIds.value = [...selectedIds.value, id]
+}
+async function bulkReview(next: 'approved' | 'rejected') {
+  if (!selectedIds.value.length || busy.value) return
+  busy.value = true; error.value = ''
+  try {
+    const r = await fetch('/api/admin/review/bulk', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.csrfToken },
+      body: JSON.stringify({ ids: selectedIds.value, state: next, reason: '' }),
+    })
+    if (r.status === 401) { emit('expired'); return }
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.error || '批量审核失败')
+    selectedIds.value = []
+    toast(t('批量审核完成'))
+    await load()
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    busy.value = false
+  }
+}
 
 const policyDirty = computed(() => savedPolicy.value !== '' && settingsSnapshot({
   enabled: enabled.value,
@@ -50,7 +82,7 @@ async function load() {
     if (r.status === 401) { emit('expired'); return }
     const d = await r.json()
     if (!r.ok) throw new Error(d.error)
-    if (!controller.signal.aborted) { items.value = d.textures; total.value = d.total }
+    if (!controller.signal.aborted) { items.value = d.textures; total.value = d.total; selectedIds.value = [] }
   } catch (e) {
     if (!controller.signal.aborted) error.value = (e as Error).message
   } finally {
@@ -190,7 +222,14 @@ onBeforeUnmount(() => { request?.abort(); lifetime.abort() })
     <div v-else-if="error" class="review-empty"><button class="secondary-button" @click="load">{{ t('重试') }}</button></div>
     <div v-else-if="!items.length" class="review-empty">{{ t('没有对应的材质') }}</div>
     <div v-else class="review-list">
+      <div class="bulk-toolbar">
+        <label class="visibility-choice"><input type="checkbox" :checked="allSelected" :disabled="busy" @change="toggleSelectAll" /><span>{{ t('全选本页') }}</span></label>
+        <span v-if="selectedIds.length">{{ t('已选 {count} 项', { count: selectedIds.length }) }}</span>
+        <button v-if="selectedIds.length" type="button" class="secondary-button" :disabled="busy" @click="bulkReview('approved')">{{ t('批量通过') }}</button>
+        <button v-if="selectedIds.length" type="button" class="danger-button" :disabled="busy" @click="bulkReview('rejected')">{{ t('批量拒绝') }}</button>
+      </div>
       <article v-for="item in items" :key="item.id" class="review-card">
+        <input type="checkbox" class="bulk-row-check" :checked="selectedIds.includes(item.id)" :disabled="busy" :aria-label="item.name" @change="toggleSelect(item.id)" />
         <img class="checkerboard" :src="'/api/admin/review/' + item.id + '/image'" :alt="item.name" loading="lazy" />
         <div class="review-card-copy">
           <h3>{{ item.name }}</h3>

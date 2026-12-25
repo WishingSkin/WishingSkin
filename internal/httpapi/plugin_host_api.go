@@ -104,6 +104,7 @@ func (a *Server) startPluginHostAPI() error {
 	mux.HandleFunc("POST /v1/users/{id}/textures", a.hostAPIUploadTexture)
 	mux.HandleFunc("PUT /v1/users/{id}/characters/{charId}/textures/{kind}", a.hostAPIBindCharacterTexture)
 	mux.HandleFunc("POST /v1/users/{id}/points/spend", a.hostAPISpendPoints)
+	mux.HandleFunc("POST /v1/users/{id}/points/checkin", a.hostAPICheckinPoints)
 
 	srv := &http.Server{
 		Handler:           mux,
@@ -502,6 +503,57 @@ func (a *Server) hostAPISpendPoints(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, map[string]any{"balance": strconv.FormatInt(after, 10), "deducted": true})
+}
+
+func (a *Server) hostAPICheckinPoints(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.authenticateHostPlugin(w, r, "host.points.checkin"); !ok {
+		return
+	}
+	uid, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || uid < 1 {
+		failure(w, 400, "invalid user id")
+		return
+	}
+	ctx := r.Context()
+	tx, err := a.s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		failure(w, 503, "unavailable")
+		return
+	}
+	defer tx.Rollback()
+	var banned bool
+	err = tx.QueryRowContext(ctx, a.s.Bind("SELECT banned FROM users WHERE id=? FOR UPDATE"), uid).Scan(&banned)
+	if errors.Is(err, sql.ErrNoRows) {
+		failure(w, 404, "user not found")
+		return
+	}
+	if err != nil {
+		failure(w, 503, "unavailable")
+		return
+	}
+	if banned {
+		failure(w, 403, "user is banned")
+		return
+	}
+	reward, balance, day, already, err := a.performDailyCheckinTx(ctx, tx, uid, a.pointsNow())
+	if errors.Is(err, errPointsDisabled) {
+		failure(w, 409, "积分与签到尚未启用")
+		return
+	}
+	if err != nil {
+		failure(w, 503, "unavailable")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		failure(w, 503, "unavailable")
+		return
+	}
+	respond(w, 200, map[string]any{
+		"rewarded":         reward,
+		"balance":          strconv.FormatInt(balance, 10),
+		"alreadyCheckedIn": already,
+		"day":              day,
+	})
 }
 
 type textureUploadInput struct {

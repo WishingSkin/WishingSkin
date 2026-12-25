@@ -1,8 +1,18 @@
 import { shallowRef } from 'vue'
-import type { AdvancedAppearance } from './accountTypes'
+import type { AdvancedAppearance, PublicThemePack } from './accountTypes'
 
 export function cloneAdvanced(value?: Partial<AdvancedAppearance>): AdvancedAppearance {
-  return { light: { ...value?.light }, dark: { ...value?.dark }, copy: {}, localizedCopy: { 'zh-CN': { ...value?.copy, ...value?.localizedCopy?.['zh-CN'] }, en: { ...value?.copy, ...value?.localizedCopy?.en } }, icons: { ...value?.icons } }
+  return {
+    light: { ...value?.light },
+    dark: { ...value?.dark },
+    copy: {},
+    localizedCopy: {
+      'zh-CN': { ...value?.copy, ...value?.localizedCopy?.['zh-CN'] },
+      'zh-TW': { ...value?.copy, ...value?.localizedCopy?.['zh-TW'] },
+      en: { ...value?.copy, ...value?.localizedCopy?.en },
+    },
+    icons: { ...value?.icons },
+  }
 }
 export const interfaceAppearance = shallowRef<AdvancedAppearance>(cloneAdvanced())
 export const colorFields = [
@@ -17,14 +27,27 @@ export function setInterfaceAppearance(value?: Partial<AdvancedAppearance>) {
   interfaceAppearance.value = cloneAdvanced(value)
 }
 
-export function interfaceText(source: string, language: 'zh-CN' | 'en', fallback: string) {
-  return interfaceAppearance.value.localizedCopy[language][source] || fallback
+export function interfaceText(source: string, language: 'zh-CN' | 'zh-TW' | 'en', fallback: string) {
+  return interfaceAppearance.value.localizedCopy[language]?.[source] || fallback
+}
+
+let activeCustomPack: PublicThemePack | undefined
+
+export function applyCustomThemePack(pack: PublicThemePack | undefined, dark: boolean) {
+  activeCustomPack = pack
+  const root = document.documentElement.style
+  if (pack?.lightSceneUrl) root.setProperty('--custom-scene-light', `url("${pack.lightSceneUrl}")`)
+  else root.removeProperty('--custom-scene-light')
+  if (pack?.darkSceneUrl) root.setProperty('--custom-scene-dark', `url("${pack.darkSceneUrl}")`)
+  else root.removeProperty('--custom-scene-dark')
+  applyInterfaceColors(dark)
 }
 
 export function applyInterfaceColors(dark: boolean) {
-  const palette = interfaceAppearance.value[dark ? 'dark' : 'light']
+  const overridePalette = interfaceAppearance.value[dark ? 'dark' : 'light']
+  const packPalette = activeCustomPack ? (dark ? activeCustomPack.darkTokens : activeCustomPack.lightTokens) : undefined
   for (const [key] of colorFields) {
-    const value = palette[key]
+    const value = overridePalette?.[key] || packPalette?.[key]
     if (value && /^#[\da-f]{6}$/i.test(value)) document.documentElement.style.setProperty(`--${key}`, value)
     else document.documentElement.style.removeProperty(`--${key}`)
   }

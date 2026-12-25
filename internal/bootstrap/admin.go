@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/WishingSkin/WishingSkin/internal/credential"
@@ -58,7 +59,7 @@ func CreateAdmin(ctx context.Context, s *store.Store, email, nickname, password 
 			return 0, ErrNotEmpty
 		}
 	}
-	_, err = tx.ExecContext(ctx, s.Bind("INSERT INTO users(id,email,email_key,nickname,password_hash,password_method,password_salt,permission) VALUES(?,?,?,?,?,'ARGON2ID','',2)"), id, email, strings.ToLower(email), nickname, hash)
+	_, err = tx.ExecContext(ctx, s.Bind("INSERT INTO users(id,email,email_key,nickname,password_hash,password_method,password_salt,permission,created_at) VALUES(?,?,?,?,?,'ARGON2ID','',2,?)"), id, email, strings.ToLower(email), nickname, hash, time.Now().Unix())
 	if err == nil {
 		_, err = tx.ExecContext(ctx, s.Bind("INSERT INTO account_states(user_id,email_verified,verification_required) VALUES(?,FALSE,FALSE)"), id)
 	}

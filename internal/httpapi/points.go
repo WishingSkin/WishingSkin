@@ -291,6 +291,36 @@ func pointError(w http.ResponseWriter, err error) {
 	}
 }
 
+var errPointsDisabled = errors.New("points disabled")
+
+func (a *Server) performDailyCheckinTx(ctx context.Context, tx *sql.Tx, userID int64, now time.Time) (reward int64, balance int64, day string, alreadyCheckedIn bool, err error) {
+	rules, err := readPointRules(ctx, tx, true)
+	if err != nil {
+		return 0, 0, "", false, err
+	}
+	if !rules.Enabled {
+		return 0, 0, "", false, errPointsDisabled
+	}
+	day = pointDay(now)
+	var count int
+	if err := tx.QueryRowContext(ctx, a.s.Bind("SELECT COUNT(*) FROM point_entries WHERE user_id=? AND kind='checkin' AND reference_id=?"), userID, day).Scan(&count); err != nil {
+		return 0, 0, day, false, err
+	}
+	if count > 0 {
+		if err := tx.QueryRowContext(ctx, a.s.Bind("SELECT score FROM users WHERE id=?"), userID).Scan(&balance); err != nil {
+			return 0, 0, day, true, err
+		}
+		return 0, balance, day, true, nil
+	}
+	if err := a.recordPointChange(ctx, tx, userID, rules.DailyReward, "checkin", day); err != nil {
+		return 0, 0, day, false, err
+	}
+	if err := tx.QueryRowContext(ctx, a.s.Bind("SELECT score FROM users WHERE id=?"), userID).Scan(&balance); err != nil {
+		return 0, 0, day, false, err
+	}
+	return rules.DailyReward, balance, day, false, nil
+}
+
 func (a *Server) checkin(w http.ResponseWriter, r *http.Request) {
 	u, token, err := a.current(r)
 	if err != nil {
@@ -310,29 +340,20 @@ func (a *Server) checkin(w http.ResponseWriter, r *http.Request) {
 		sessionError(w, err)
 		return
 	}
-	rules, err := readPointRules(r.Context(), tx, true)
+	_, _, _, already, err := a.performDailyCheckinTx(r.Context(), tx, u.ID, a.pointsNow())
+	if errors.Is(err, errPointsDisabled) {
+		failure(w, 409, "积分与签到尚未启用")
+		return
+	}
 	if err != nil {
 		pointError(w, err)
 		return
 	}
-	if !rules.Enabled {
-		failure(w, 409, "积分与签到尚未启用")
-		return
-	}
-	day := pointDay(a.pointsNow())
-	var count int
-	err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*) FROM point_entries WHERE user_id=? AND kind='checkin' AND reference_id=?"), u.ID, day).Scan(&count)
-	if err == nil && count > 0 {
+	if already {
 		failure(w, 409, "今天已经签到")
 		return
 	}
-	if err == nil {
-		err = a.recordPointChange(r.Context(), tx, u.ID, rules.DailyReward, "checkin", day)
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
+	if err = tx.Commit(); err != nil {
 		pointError(w, err)
 		return
 	}

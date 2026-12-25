@@ -76,8 +76,8 @@ func TestSchema30EmailChangeDDL(t *testing.T) {
 }
 
 func TestSchema31SecuritySessionsPasskeysDDL(t *testing.T) {
-	if CurrentSchemaVersion != 31 {
-		t.Fatalf("schema version = %d, want 31", CurrentSchemaVersion)
+	if CurrentSchemaVersion < 31 {
+		t.Fatalf("schema version = %d, want >= 31", CurrentSchemaVersion)
 	}
 	for _, dialect := range []string{"mysql", "postgres"} {
 		source, err := migrationFiles.ReadFile("migrations/031_security_sessions_passkeys." + dialect + ".sql")
@@ -93,6 +93,32 @@ func TestSchema31SecuritySessionsPasskeysDDL(t *testing.T) {
 			"ALTER TABLE email_change_requests ADD COLUMN stage",
 			"CREATE INDEX texture_records_file_hash_idx ON texture_records(file_hash)",
 			"CREATE INDEX web_sessions_user_expires_idx ON web_sessions(user_id, expires_at)",
+		} {
+			if !strings.Contains(string(source), fragment) {
+				t.Errorf("%s is missing %q", dialect, fragment)
+			}
+		}
+	}
+}
+
+func TestSchema32V050DDL(t *testing.T) {
+	if CurrentSchemaVersion != 32 {
+		t.Fatalf("schema version = %d, want 32", CurrentSchemaVersion)
+	}
+	assertEmbeddedSchemasAgree(t, "032_v050_outfits_collections_themes")
+	for _, dialect := range []string{"mysql", "postgres"} {
+		source, err := migrationFiles.ReadFile("migrations/032_v050_outfits_collections_themes." + dialect + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []string{
+			"ALTER TABLE users ADD COLUMN created_at",
+			"CREATE INDEX users_created_idx ON users(created_at)",
+			"CREATE TABLE IF NOT EXISTS character_outfits",
+			"CREATE TABLE IF NOT EXISTS texture_collections",
+			"CREATE TABLE IF NOT EXISTS texture_collection_items",
+			"CREATE TABLE IF NOT EXISTS custom_theme_packs",
+			"CREATE TABLE IF NOT EXISTS custom_theme_pack_assets",
 		} {
 			if !strings.Contains(string(source), fragment) {
 				t.Errorf("%s is missing %q", dialect, fragment)
@@ -130,7 +156,7 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 			source = strings.ReplaceAll(source, "LONGTEXT", "TEXT")
 		}
 		// PostgreSQL TEXT and MySQL MEDIUMTEXT both support large audit details.
-		if migration == "019_admin_event_changes" {
+		if migration == "019_admin_event_changes" || migration == "032_v050_outfits_collections_themes" {
 			source = strings.ReplaceAll(source, "MEDIUMTEXT", "TEXT")
 		}
 		// Both forms widen the refresh credential column while retaining NOT NULL.
@@ -219,6 +245,9 @@ func assertEmbeddedSchemasAgree(t *testing.T, migration string) {
 	}
 	if migration == "031_security_sessions_passkeys" {
 		tables = []string{"user_passkeys", "user_security_preferences", "auth_challenges"}
+	}
+	if migration == "032_v050_outfits_collections_themes" {
+		tables = []string{"character_outfits", "texture_collections", "texture_collection_items", "custom_theme_packs", "custom_theme_pack_assets"}
 	}
 	if migration == "019_admin_event_changes" {
 		tables = []string{"admin_event_changes"}

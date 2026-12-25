@@ -201,6 +201,11 @@ type UserFrontend struct {
 	Path        string   `json:"path"`
 	Kinds       []string `json:"kinds,omitempty"`
 }
+
+type ThemeContribution struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
 type HookRequest struct {
 	Name      string            `json:"name"`
 	Scope     string            `json:"scope"`

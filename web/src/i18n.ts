@@ -1,23 +1,35 @@
 import { ref, watch } from 'vue'
 import { interfaceText } from './interfaceAppearance'
 import { english } from './i18n.en'
+import { traditionalChinese } from './i18n.zh-TW'
 
-type Locale = 'zh-CN' | 'en'
+export type Locale = 'zh-CN' | 'zh-TW' | 'en'
 const storageKey = 'wishingskin-locale'
 function storedLocale(): Locale {
-  try { return localStorage.getItem(storageKey) === 'en' ? 'en' : 'zh-CN' } catch { return 'zh-CN' }
+  try {
+    const raw = localStorage.getItem(storageKey)
+    if (raw === 'en' || raw === 'zh-TW') return raw
+    return 'zh-CN'
+  } catch { return 'zh-CN' }
 }
 export const locale = ref<Locale>(storedLocale())
 
 export function setLocale(value: string) {
-  locale.value = value === 'en' ? 'en' : 'zh-CN'
+  locale.value = value === 'en' ? 'en' : value === 'zh-TW' ? 'zh-TW' : 'zh-CN'
 }
 
 export function t(source: string, params: Record<string, string | number> = {}) {
   const limit = source.match(/^当前角色上限为 (\d+) 个$/)
   if (limit) return t('当前角色上限为 {limit} 个', { limit: limit[1] })
-  const key = Object.hasOwn(english, source) ? source : source + '。'
-  const text = interfaceText(source, locale.value, locale.value === 'en' && Object.hasOwn(english, key) ? english[key]! : source)
+  let fallback = source
+  if (locale.value === 'en') {
+    const key = Object.hasOwn(english, source) ? source : source + '。'
+    if (Object.hasOwn(english, key)) fallback = english[key]!
+  } else if (locale.value === 'zh-TW') {
+    const key = Object.hasOwn(traditionalChinese, source) ? source : source + '。'
+    if (Object.hasOwn(traditionalChinese, key)) fallback = traditionalChinese[key]!
+  }
+  const text = interfaceText(source, locale.value, fallback)
   return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => Object.hasOwn(params, name) ? String(params[name]) : placeholder)
 }
 

@@ -1,6 +1,6 @@
 {
   "paths": [
-    "/", "/login", "/library",
+    "/", "/login", "/library", "/collections",
     "/user", "/user/wardrobe", "/user/resources", "/user/resources/upload", "/user/tools",
     "/user/account", "/user/account/profile", "/user/account/points", "/user/account/integration", "/user/account/reports",
     "/admin/users", "/admin/characters", "/admin/wardrobe", "/admin/resources", "/admin/reports", "/admin/events", "/admin/plugins",
@@ -13,6 +13,8 @@
     "/admin/settings": "/admin/settings/site"
   },
   "libraryPath": "^/library/[a-f0-9]{32}$",
+  "creatorPath": "^/creators/[0-9]{1,20}$",
+  "collectionPath": "^/collections/[a-z0-9]+(?:-[a-z0-9]+)*$",
   "pluginPath": "^/admin/plugins/[a-z0-9]+(?:[._-][a-z0-9]+)*$",
   "userToolPath": "^/user/tools/[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$"
 }

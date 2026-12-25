@@ -24,6 +24,8 @@ export function canonicalWorkspaceURL(path: string, search = '') {
 
 const pagePaths = new Set(pageRoutes.paths)
 const libraryPagePattern = new RegExp(pageRoutes.libraryPath)
+const creatorPagePattern = new RegExp(pageRoutes.creatorPath)
+const collectionPagePattern = new RegExp(pageRoutes.collectionPath)
 const pluginPagePattern = new RegExp(pageRoutes.pluginPath)
 const userToolPagePattern = new RegExp(pageRoutes.userToolPath)
 
@@ -34,6 +36,26 @@ export function libraryItemId(path: string) {
 
 export function libraryItemPath(id: string) {
   return id ? `/library/${encodeURIComponent(id)}` : '/library'
+}
+
+export function creatorId(path: string) {
+  const normalized = normalizePath(path)
+  return creatorPagePattern.test(normalized) ? normalized.slice('/creators/'.length) : ''
+}
+
+export function creatorPath(id: string | number) {
+  return id ? `/creators/${encodeURIComponent(String(id))}` : '/library'
+}
+
+export function collectionSlug(path: string) {
+  const normalized = normalizePath(path)
+  if (!collectionPagePattern.test(normalized)) return ''
+  const slug = normalized.slice('/collections/'.length)
+  return slug.length <= 64 ? slug : ''
+}
+
+export function collectionPath(slug = '') {
+  return slug ? `/collections/${encodeURIComponent(slug)}` : '/collections'
 }
 
 export function userToolPath(pluginId = '', frontendId = '') {
@@ -51,7 +73,7 @@ export function userToolRoute(path: string) {
 export function isPagePath(path: string) {
   const normalized = normalizePath(path)
   const canonical = (pageRoutes.aliases as Record<string, string>)[normalized] || normalized
-  return pagePaths.has(canonical) || libraryPagePattern.test(canonical) || (pluginPagePattern.test(canonical) && canonical.slice('/admin/plugins/'.length).length <= 64) || !!userToolRoute(canonical)
+  return pagePaths.has(canonical) || libraryPagePattern.test(canonical) || creatorPagePattern.test(canonical) || (collectionPagePattern.test(canonical) && canonical.slice('/collections/'.length).length <= 64) || (pluginPagePattern.test(canonical) && canonical.slice('/admin/plugins/'.length).length <= 64) || !!userToolRoute(canonical)
 }
 
 export function isProtectedPath(path: string) {
@@ -88,5 +110,5 @@ export function navigationRegion(from: string, to: string) {
   if (within('/admin/settings')) return '[data-panel-region="settings"]'
   if (within('/admin/plugins')) return '[data-panel-region="plugins"]'
   if (within('/admin')) return '[data-panel-region="admin"]'
-  return '.workspace-content, .public-home-page, .login-layout, .public-library-layout, .access-layout, .not-found-layout'
+  return '.workspace-content, .public-home-page, .login-layout, .public-library-layout, .access-layout, .not-found-layout, .collections-layout, .creator-layout'
 }

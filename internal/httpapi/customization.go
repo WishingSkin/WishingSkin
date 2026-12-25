@@ -29,6 +29,7 @@ type appearance struct {
 	Accent           string             `json:"accent"`
 	DefaultTheme     string             `json:"defaultTheme"`
 	ThemePack        string             `json:"themePack"`
+	LayoutPreset     string             `json:"layoutPreset,omitempty"`
 	SurfaceEffect    string             `json:"surfaceEffect"`
 	SurfaceOpacity   int                `json:"surfaceOpacity,omitempty"`
 	SurfaceBlur      int                `json:"surfaceBlur,omitempty"`
@@ -74,14 +75,21 @@ func (a *Server) putSetting(ctx context.Context, tx *sql.Tx, key string, value a
 }
 
 func parseAppearance(raw string, hasRaw bool) (appearance, error) {
-	value := appearance{Accent: "blue", DefaultTheme: "system", ThemePack: "default", SurfaceEffect: "solid", FontPreset: "system", FontScope: "headings"}
+	return parseAppearanceWithCustom(raw, hasRaw, nil)
+}
+
+func parseAppearanceWithCustom(raw string, hasRaw bool, customIDs map[string]bool) (appearance, error) {
+	value := appearance{Accent: "blue", DefaultTheme: "system", ThemePack: "default", LayoutPreset: "default", SurfaceEffect: "solid", FontPreset: "system", FontScope: "headings"}
 	var err error
 	if hasRaw {
 		err = json.Unmarshal([]byte(raw), &value)
 	}
 	value.ThemePack = canonicalThemePack(value.ThemePack)
-	if !validThemePack(value.ThemePack) {
+	if !validThemePack(value.ThemePack) && !customIDs[value.ThemePack] {
 		value.ThemePack = "default"
+	}
+	if !validLayoutPreset(value.LayoutPreset) {
+		value.LayoutPreset = "default"
 	}
 	if !validFontPreset(value.FontPreset) {
 		value.FontPreset = "system"
@@ -255,8 +263,11 @@ func (a *Server) updateAppearance(w http.ResponseWriter, r *http.Request) {
 		body.ThemePack = "default"
 	}
 	body.ThemePack = canonicalThemePack(body.ThemePack)
-	if !validThemePack(body.ThemePack) {
-		failure(w, 400, "主题包无效")
+	if body.LayoutPreset == "" {
+		body.LayoutPreset = "default"
+	}
+	if !validLayoutPreset(body.LayoutPreset) {
+		failure(w, 400, "布局预设无效")
 		return
 	}
 	if body.FontPreset == "" {
@@ -305,6 +316,17 @@ func (a *Server) updateAppearance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+	if !validThemePack(body.ThemePack) {
+		exists, tErr := a.hasCustomThemePack(r.Context(), tx, body.ThemePack)
+		if tErr != nil {
+			failure(w, 503, "暂时无法校验主题包")
+			return
+		}
+		if !exists {
+			failure(w, 400, "主题包无效")
+			return
+		}
+	}
 	err := a.putSetting(r.Context(), tx, "site_appearance", body)
 	if err == nil {
 		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "settings.appearance", "site", "appearance")
@@ -326,6 +348,11 @@ func (a *Server) registerCustomization() {
 	a.mux.HandleFunc("POST /api/admin/theme-assets", a.uploadThemeAssets)
 	a.mux.HandleFunc("DELETE /api/admin/theme-assets", a.deleteThemeAssets)
 	a.mux.HandleFunc("GET /api/theme-assets/{version}/{key}", a.serveThemeAsset)
+	a.mux.HandleFunc("GET /api/admin/theme-packs", a.adminListThemePacks)
+	a.mux.HandleFunc("POST /api/admin/theme-packs", a.adminInstallThemePack)
+	a.mux.HandleFunc("DELETE /api/admin/theme-packs/{id}", a.adminDeleteThemePack)
+	a.mux.HandleFunc("GET /api/admin/theme-packs/export", a.adminExportThemePack)
+	a.mux.HandleFunc("GET /api/theme-packs/{id}/assets/{version}/{key}", a.serveThemePackAsset)
 	a.mux.HandleFunc("GET /api/admin/theme-font", a.adminThemeFont)
 	a.mux.HandleFunc("POST /api/admin/theme-font", a.uploadThemeFont)
 	a.mux.HandleFunc("DELETE /api/admin/theme-font", a.deleteThemeFont)
@@ -361,6 +388,14 @@ func copyFace(skin image.Image) image.Image {
 func validAccent(value string) bool {
 	switch value {
 	case "blue", "green", "violet", "rose", "orange", "teal", "gray":
+		return true
+	}
+	return false
+}
+
+func validLayoutPreset(value string) bool {
+	switch value {
+	case "default", "mc_official_portal", "gallery_first":
 		return true
 	}
 	return false

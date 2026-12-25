@@ -52,14 +52,14 @@ func (v advancedAppearance) validate() error {
 	copies := []map[string]string{v.Copy}
 	count := len(v.Copy)
 	for locale, texts := range v.LocalizedCopy {
-		if locale != "zh-CN" && locale != "en" {
+		if locale != "zh-CN" && locale != "zh-TW" && locale != "en" {
 			return fmt.Errorf("自定义文案语言无效")
 		}
 		copies = append(copies, texts)
 		count += len(texts)
 	}
-	if count > 2400 {
-		return fmt.Errorf("自定义文案最多 1200 项")
+	if count > 3600 {
+		return fmt.Errorf("自定义文案最多 3600 项")
 	}
 	for _, texts := range copies {
 		if len(texts) > 1200 {

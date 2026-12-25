@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { locale, setLocale, t } from '../i18n'
 import { fontPresets, themePackGroups } from '../themePacks'
+import type { PublicThemePack } from '../accountTypes'
 import AppIcon from './AppIcon.vue'
 
 const props = defineProps<{
@@ -13,6 +14,7 @@ const props = defineProps<{
   particlesEnabled?: boolean
   allowUserTheme?: boolean
   userThemePack?: string
+  customThemePacks?: PublicThemePack[]
   userFontPreset?: string
   logoutBusy: boolean
 }>()
@@ -61,6 +63,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', place); window.remo
           <span><AppIcon name="language" />{{ t('界面语言') }}</span>
           <select :value="locale" :aria-label="t('界面语言')" @change="setLocale(($event.target as HTMLSelectElement).value)">
             <option value="zh-CN" lang="zh-CN">简体中文</option>
+            <option value="zh-TW" lang="zh-TW">繁體中文</option>
             <option value="en" lang="en">English</option>
           </select>
         </label>
@@ -71,6 +74,9 @@ onBeforeUnmount(() => { window.removeEventListener('resize', place); window.remo
             <option value="default">{{ t('默认') }}</option>
             <optgroup v-for="group in themePackGroups" :key="group.label" :label="t(group.label)">
               <option v-for="option in group.options" :key="option.value" :value="option.value">{{ t(option.label) }}</option>
+            </optgroup>
+            <optgroup v-if="customThemePacks?.length" :label="t('自定义与扩展主题')">
+              <option v-for="cp in customThemePacks" :key="cp.id" :value="cp.id">{{ locale === 'en' ? cp.nameEn : cp.nameZh }}</option>
             </optgroup>
           </select>
         </label>

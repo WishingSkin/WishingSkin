@@ -25,10 +25,22 @@ func (a *Server) effectiveTextureLimits(ctx context.Context, reader settingReade
 }
 
 func (a *Server) checkTextureCapacity(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, userID, size int64, existing bool) bool {
+	status, msg := a.checkTextureCapacityResult(ctx, tx, userID, size, existing)
+	if status == 0 {
+		return true
+	}
+	if msg == "texture_account_capacity" || msg == "texture_site_capacity" {
+		respond(w, status, map[string]string{"error": "无法保存材质文件", "code": msg})
+	} else {
+		failure(w, status, msg)
+	}
+	return false
+}
+
+func (a *Server) checkTextureCapacityResult(ctx context.Context, tx *sql.Tx, userID, size int64, existing bool) (int, string) {
 	accountLimit, siteLimit, err := a.effectiveTextureLimits(ctx, tx)
 	if err != nil {
-		failure(w, 503, "暂时无法读取存储配额设置")
-		return false
+		return 503, "暂时无法读取存储配额设置"
 	}
 	type capacityCheck struct {
 		remaining int64
@@ -52,15 +64,13 @@ func (a *Server) checkTextureCapacity(w http.ResponseWriter, ctx context.Context
 	for _, check := range checks {
 		ok, err := a.withinTextureCapacity(ctx, tx, check.remaining, check.from, check.name, check.args...)
 		if err != nil {
-			failure(w, 503, "暂时无法读取材质文件记录")
-			return false
+			return 503, "暂时无法读取材质文件记录"
 		}
 		if !ok {
-			respond(w, check.status, map[string]string{"error": "无法保存材质文件", "code": check.code})
-			return false
+			return check.status, check.code
 		}
 	}
-	return true
+	return 0, ""
 }
 
 func (a *Server) textureUsage(ctx context.Context, q textureimport.UsageReader, from, hashColumn string, args ...any) (int64, error) {

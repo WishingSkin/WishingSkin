@@ -28,6 +28,38 @@
       "zh-CN": "导出积分码",
       "en": "Export point codes"
     },
+    "collection.create": {
+      "zh-CN": "创建精选合集",
+      "en": "Create collection"
+    },
+    "collection.update": {
+      "zh-CN": "更新精选合集",
+      "en": "Update collection"
+    },
+    "collection.delete": {
+      "zh-CN": "删除精选合集",
+      "en": "Delete collection"
+    },
+    "texture.review.bulk": {
+      "zh-CN": "批量审核材质",
+      "en": "Bulk review textures"
+    },
+    "user.bulk_points": {
+      "zh-CN": "批量调整积分",
+      "en": "Bulk adjust points"
+    },
+    "user.bulk_notify": {
+      "zh-CN": "批量发送通知",
+      "en": "Bulk notify users"
+    },
+    "theme_pack.install": {
+      "zh-CN": "安装主题包",
+      "en": "Install theme pack"
+    },
+    "theme_pack.delete": {
+      "zh-CN": "卸载主题包",
+      "en": "Delete theme pack"
+    },
     "user.verify_email": {
       "zh-CN": "完成邮箱验证",
       "en": "Verify email"

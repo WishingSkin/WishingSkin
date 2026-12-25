@@ -6,7 +6,7 @@ import { english } from '../i18n.en'
 import { locale, t } from '../i18n'
 const draft = defineModel<AdvancedAppearance>({ required: true })
 const palette = ref<'light' | 'dark'>('light')
-const copyLocale = ref<'zh-CN' | 'en'>(locale.value)
+const copyLocale = ref<'zh-CN' | 'zh-TW' | 'en'>(locale.value)
 const copies = computed(() => draft.value.localizedCopy[copyLocale.value])
 const search = ref('')
 const limit = ref(30)
@@ -24,7 +24,7 @@ function resetCopy(key: string) { delete copies.value[key] }
       <div class="appearance-color-grid"><label v-for="[key, label] in colorFields" :key="palette + key" class="binding-field"><span>{{ t(label) }}</span><div class="color-control"><input type="color" :value="draft[palette][key] || '#808080'" :aria-label="t(label)" @input="draft[palette][key] = ($event.target as HTMLInputElement).value" /><input v-model="draft[palette][key]" :aria-label="t(label) + ' HEX'" placeholder="#RRGGBB" pattern="#[0-9a-fA-F]{6}" maxlength="7" /><button class="text-button" type="button" :disabled="!draft[palette][key]" @click="resetColor(key)">{{ t('默认') }}</button></div></label></div>
     </details>
     <details class="advanced-group"><summary>{{ t('界面文案') }} <small>{{ Object.values(copies).filter(Boolean).length }}</small></summary>
-      <label class="binding-field"><span>{{ t('文案语言') }}</span><select v-model="copyLocale" @change="limit = 30"><option value="zh-CN">简体中文</option><option value="en">English</option></select></label>
+      <label class="binding-field"><span>{{ t('文案语言') }}</span><select v-model="copyLocale" @change="limit = 30"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option></select></label>
       <label class="binding-field"><span>{{ t('查找原文或自定义文案') }}</span><input v-model="search" type="search" @input="limit = 30" /></label>
       <p class="password-rule">{{ t('仅修改所选语言；留空使用该语言的默认文案。保留 {name} 等占位符。') }}</p>
       <div class="copy-editor"><label v-for="source in sources.slice(0, limit)" :key="copyLocale + source" class="binding-field"><span>{{ original(source) }}</span><div class="copy-control"><textarea v-model="copies[source]" rows="2" maxlength="1000" :placeholder="original(source)"></textarea><button class="text-button" type="button" :disabled="!copies[source]" @click="resetCopy(source)">{{ t('默认') }}</button></div></label></div>

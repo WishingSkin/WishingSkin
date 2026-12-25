@@ -80,6 +80,9 @@ type Server struct {
 	connectorSlots     chan struct{}
 	minecraftClient    *http.Client
 	minecraftEndpoints minecraftEndpoints
+	mojangLookupLimit  limiter
+	mojangClient       *http.Client
+	mojangEndpoints    mojangImportEndpoints
 	dummy              string
 	pointsNow          func() time.Time
 	totpNow            func() time.Time
@@ -165,6 +168,7 @@ func New(s *store.Store, cfg Config) (*Server, error) {
 	a.introspectionLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 300}
 	a.uploadAccountLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 10}
 	a.uploadIPLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 30}
+	a.mojangLookupLimit = limiter{entries: map[string]bucket{}, now: time.Now, max: 20}
 	a.mailSlots = make(chan struct{}, 2)
 	a.connectorSlots = make(chan struct{}, 2)
 	a.mux.HandleFunc("GET /api/site", a.site)
@@ -185,6 +189,10 @@ func New(s *store.Store, cfg Config) (*Server, error) {
 	a.registerConnectors()
 	a.registerCustomization()
 	a.registerAdministration()
+	a.registerAdminTrendsAndBulk()
+	a.registerMojangImport()
+	a.registerOutfits()
+	a.registerCreatorsAndCollections()
 	a.registerModeration()
 	a.registerContentReview()
 	a.registerOperations()

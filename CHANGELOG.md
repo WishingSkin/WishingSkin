@@ -4,6 +4,29 @@
 
 ## [Unreleased]
 
+### 新增（v0.5.0 规划开发中）
+
+- **声明式主题包、插件主题贡献点与布局预设**：支持管理后台导入/导出严格校验的 `.wstheme.zip` 主题包（禁止任意 CSS/JS/SVG 注入，PNG/JPEG 服务端重编码并按 `ASSET-POLICY.md` 排除官方内置壁纸）；Plugin Runtime v2 新增 `themes` 权限与贡献点（最多 8 个、校验内置 ID 冲突与官方命名空间）；首页与个性化设置新增 `layoutPreset`（`default` / `mc_official_portal` / `gallery_first`）。
+- **Mojang 正版皮肤/披风一键导入**：新增 `GET /api/mojang/lookup` 与 `POST /api/mojang/import`（严格限定 `textures.minecraft.net/texture/` 白名单、SSRF 防护与 20 次/分钟限流），前端提供角色导入弹窗。
+- **角色穿搭套装（Outfits）**：新增 `character_outfits`（支持皮肤 + 手臂模型 + 披风组合保存与事务化一键穿戴），提供 `GET/POST /api/outfits`、`PATCH/DELETE /api/outfits/{id}`、`POST /api/outfits/{id}/apply` 及对应前端面板。
+- **创作者公开主页与精选合集**：新增公开非 PII 创作者主页（`/creators/{id}`、`GET /api/creators/{id}`）及精选合集（`/collections`、`/collections/{slug}`、公开库 `?collection=` 筛选与管理后台增删改查）。
+- **管理后台趋势面板与批量运营工具**：新增 7 / 14 / 30 天站点趋势统计（`GET /api/admin/trends`）、材质批量审核（`POST /api/admin/review/bulk`）、用户筛选（角色/状态/正版绑定/角色名）以及批量调整积分/发送通知（`POST /api/admin/users/bulk`）。
+- **繁体中文（`zh-TW`）完整本地化**：新增完整 `web/src/i18n.zh-TW.ts`（2,346 个唯一词条），前后端语言偏好与菜单均已支持 `zh-TW`。
+- **合规审计 JSON 导出（含 SHA-256 校验）**：`GET /api/admin/events` 与导出接口支持按时间、操作、目标类型与操作人筛选，并新增 `?format=json` 规范化 SHA-256 完整性哈希导出。
+- **Host API 原子签到接口**：新增 `host.points.checkin` 权限与 `POST /v1/users/{id}/points/checkin`，与网页端共用 `performDailyCheckinTx` 保证北京时间同日防重锁。
+
+### 伴随插件更新（[WishingSkin/plugins](https://github.com/WishingSkin/plugins)）
+
+- 新增官方插件 `wishingskin.bot-bridge`（`0.1.0`）：面向 QQ（OneBot v11）/ Discord / KOOK 群聊机器人的账号绑定（10 分钟一次性绑定码）、群聊每日签到（调用 `host.points.checkin`）、积分/角色立绘查询及站内事件推送。
+- 新增共享适配库 `shared/airelay`（复用池化 SSRF 防护传输层、密钥脱敏、推理强度预设及 HTTP 400/422 降级重试工具）。
+- `wishingskin.ai-skin`（`0.1.0-beta.4`）：接入 `shared/airelay`，新增快捷模型预设档位（`fast_low` / `balanced_medium` / `quality_high`）以及站点月度预算与用户月度上限控制。
+- `wishingskin.skin-editor`（`0.2.1`）：接入 `shared/airelay`，新增可选推理强度与 `openai_images` / `openai_chat_image` HTTP 400/422 自动降级重试。
+- `tools/pack` 新增 `themes` 贡献点与 `host.points.checkin` 权限校验及 `.wstheme.zip` 打包支持。
+
+### 兼容性
+
+- 数据库由 Schema 31 升级至 Schema 32（新增 `users.created_at` 及 `character_outfits`、`texture_collections`、`texture_collection_items`、`custom_theme_packs`、`custom_theme_pack_assets` 五张表与对应索引）；完整离线备份同步纳入 `users.created_at` 与上述新表。
+
 ## [0.4.2] - 2026-12-25
 
 ### 新增

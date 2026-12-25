@@ -180,8 +180,17 @@ func (a *Server) site(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	customPacks, err := a.listPublicThemePacks(ctx)
+	if err != nil {
+		failure(w, 503, "暂时无法读取自定义主题包")
+		return
+	}
+	customIDs := make(map[string]bool, len(customPacks))
+	for _, p := range customPacks {
+		customIDs[p.ID] = true
+	}
 	appearanceRaw, hasAppearance := m["site_appearance"]
-	custom, err := parseAppearance(appearanceRaw, hasAppearance)
+	custom, err := parseAppearanceWithCustom(appearanceRaw, hasAppearance, customIDs)
 	if err != nil {
 		failure(w, 503, "暂时无法读取站点设置")
 		return
@@ -272,7 +281,7 @@ func (a *Server) site(w http.ResponseWriter, r *http.Request) {
 		defaultLimit = parsed
 	}
 
-	respond(w, 200, map[string]any{"contentPolicy": content, "appearance": custom, "themeAssets": assets, "themeFont": customFont, "homepage": publicHomepage(homepage), "loginImageUrl": loginImageURL, "oidcProviders": providers, "oidc": map[string]any{"enabled": oidcConfig.Enabled, "name": oidcConfig.Name}, "noticeFormat": brand.NoticeFormat, "noticeHtml": renderNotice(brand.Notice, brand.NoticeFormat), "name": brand.Name, "tagline": brand.Tagline, "footer": brand.Footer, "notice": brand.Notice, "registration": mode, "randomUserIds": randomIDs, "emailDomains": domains, "blockedEmailDomains": blockedDomains, "manualEmailVerification": manualVerification, "mailEnabled": services.Mail != nil, "turnstileSiteKey": services.SiteKey, "points": points, "yggNonEmailLogin": nonEmailLogin, "characterLimit": defaultLimit})
+	respond(w, 200, map[string]any{"contentPolicy": content, "appearance": custom, "customThemePacks": customPacks, "themeAssets": assets, "themeFont": customFont, "homepage": publicHomepage(homepage), "loginImageUrl": loginImageURL, "oidcProviders": providers, "oidc": map[string]any{"enabled": oidcConfig.Enabled, "name": oidcConfig.Name}, "noticeFormat": brand.NoticeFormat, "noticeHtml": renderNotice(brand.Notice, brand.NoticeFormat), "name": brand.Name, "tagline": brand.Tagline, "footer": brand.Footer, "notice": brand.Notice, "registration": mode, "randomUserIds": randomIDs, "emailDomains": domains, "blockedEmailDomains": blockedDomains, "manualEmailVerification": manualVerification, "mailEnabled": services.Mail != nil, "turnstileSiteKey": services.SiteKey, "points": points, "yggNonEmailLogin": nonEmailLogin, "characterLimit": defaultLimit})
 }
 
 func parsePositiveLimit(raw string) (int64, error) {
@@ -574,7 +583,7 @@ func (a *Server) register(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法分配用户 ID")
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO users(id,email,email_key,nickname,password_hash,password_method,password_salt) VALUES(?,?,?,?,?,'ARGON2ID','')"), id, body.Email, strings.ToLower(body.Email), body.Nickname, hash)
+	_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO users(id,email,email_key,nickname,password_hash,password_method,password_salt,created_at) VALUES(?,?,?,?,?,'ARGON2ID','',?)"), id, body.Email, strings.ToLower(body.Email), body.Nickname, hash, time.Now().Unix())
 	if uniqueViolation(err) {
 		failure(w, 409, "此邮箱已注册，请登录或找回密码")
 		return

@@ -37,11 +37,19 @@ var v1Permissions = []string{
 }
 
 var Permissions = append(slices.Clone(v1Permissions),
-	"hooks", "hooks.image", "user.frontend",
+	"hooks", "hooks.image", "user.frontend", "themes",
 	"host.public.read", "host.textures.read", "host.textures.write",
 	"host.characters.read", "host.characters.write",
-	"host.users.read", "host.points.read", "host.points.spend",
+	"host.users.read", "host.points.read", "host.points.spend", "host.points.checkin",
 )
+
+var BuiltInThemeIDs = []string{
+	"default",
+	"plains", "snowy", "jungle", "desert", "cherry",
+	"nether", "end", "deep_dark",
+	"mc_official", "mc_wiki",
+	"nord", "paper", "high_contrast",
+}
 
 var validHooks = []string{"text.check", "texture.upload.check"}
 
@@ -71,14 +79,15 @@ type Migration struct {
 	Postgres []string `json:"postgres"`
 }
 type Package struct {
-	Manifest      sdk.Manifest       `json:"manifest"`
-	Protocol      int                `json:"protocol"`
-	Executables   map[string]string  `json:"executables"`
-	Routes        []Route            `json:"routes"`
-	Frontend      string             `json:"frontend,omitempty"`
-	UserFrontends []sdk.UserFrontend `json:"userFrontends,omitempty"`
-	Hooks         []string           `json:"hooks,omitempty"`
-	Migrations    []Migration        `json:"migrations,omitempty"`
+	Manifest      sdk.Manifest            `json:"manifest"`
+	Protocol      int                     `json:"protocol"`
+	Executables   map[string]string       `json:"executables"`
+	Routes        []Route                 `json:"routes"`
+	Frontend      string                  `json:"frontend,omitempty"`
+	UserFrontends []sdk.UserFrontend      `json:"userFrontends,omitempty"`
+	Themes        []sdk.ThemeContribution `json:"themes,omitempty"`
+	Hooks         []string                `json:"hooks,omitempty"`
+	Migrations    []Migration             `json:"migrations,omitempty"`
 }
 
 func (p Package) ValidateRoutePaths() error {
@@ -117,8 +126,8 @@ func (p Package) validateStructure() error {
 		}
 		seen[permission] = true
 	}
-	if p.Protocol == 1 && (len(p.Hooks) > 0 || len(p.UserFrontends) > 0) {
-		return errors.New("hooks and userFrontends require protocol 2")
+	if p.Protocol == 1 && (len(p.Hooks) > 0 || len(p.UserFrontends) > 0 || len(p.Themes) > 0) {
+		return errors.New("hooks, userFrontends and themes require protocol 2")
 	}
 	need := func(name string, used bool) error {
 		if used && !seen[name] {
@@ -150,6 +159,7 @@ func (p Package) validateStructure() error {
 		{"database", len(p.Migrations) > 0},
 		{"hooks", len(p.Hooks) > 0 || seen["hooks.image"]},
 		{"user.frontend", len(p.UserFrontends) > 0},
+		{"themes", len(p.Themes) > 0},
 	} {
 		if err := need(check.name, check.used); err != nil {
 			return err
@@ -196,6 +206,25 @@ func (p Package) validateStructure() error {
 				seenKinds[kind] = true
 			}
 		}
+	}
+	if len(p.Themes) > 8 {
+		return errors.New("too many theme contributions")
+	}
+	seenThemes := map[string]bool{}
+	for _, th := range p.Themes {
+		if !userFrontendIDPattern.MatchString(th.ID) || len(th.ID) < 3 || len(th.ID) > 64 || seenThemes[th.ID] {
+			return errors.New("invalid theme contribution id")
+		}
+		if slices.Contains(BuiltInThemeIDs, th.ID) {
+			return errors.New("theme id collides with built-in theme")
+		}
+		if strings.HasPrefix(th.ID, "wishingskin.") && !strings.HasPrefix(p.Manifest.ID, "wishingskin.") {
+			return errors.New("reserved official theme id")
+		}
+		if !safePath(th.Path) || !strings.HasSuffix(th.Path, ".wstheme.zip") {
+			return errors.New("invalid theme archive path")
+		}
+		seenThemes[th.ID] = true
 	}
 	if p.Frontend != "" && !safePath(p.Frontend) {
 		return errors.New("invalid frontend path")
@@ -291,6 +320,11 @@ func InspectWithKeys(data []byte, officialKeys []ed25519.PublicKey) (Package, bo
 	for _, uf := range p.UserFrontends {
 		if !seen[uf.Path] || entrySizes[uf.Path] > maxUserFrontendBytes {
 			return p, false, errors.New("user frontend file missing or too large")
+		}
+	}
+	for _, th := range p.Themes {
+		if !seen[th.Path] || entrySizes[th.Path] > 16<<20 {
+			return p, false, errors.New("theme archive file missing or too large")
 		}
 	}
 	return p, signedOfficial, nil

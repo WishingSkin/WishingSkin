@@ -339,14 +339,30 @@ const legacyThemePacks: Readonly<Partial<Record<string, ThemePack>>> = {
   void: 'end',
 }
 
-export function resolveUserThemePack(value: string | null): ThemePack | '' {
+export const layoutPresets = [
+  { value: 'default', label: '默认双幕布局', description: '经典宽屏英雄区与群系地上/地下双幕滚动体验' },
+  { value: 'mc_official_portal', label: 'MC 官网风门户布局', description: '深炭/翡翠绿硬朗像素卡片与顶部强调横幅门户' },
+  { value: 'gallery_first', label: '材质画廊优先布局', description: '紧凑页头并置顶精选与热门材质橱窗，适合展示型社区' },
+] as const
+
+export type LayoutPreset = typeof layoutPresets[number]['value']
+
+export const layoutPresetNames: Record<string, string> = Object.fromEntries(
+  layoutPresets.map(item => [item.value, item.label]),
+)
+
+export function resolveUserThemePack(value: string | null, customIds?: readonly string[]): string {
   if (!value) return ''
   if (Object.hasOwn(themePackById, value)) return themePackById[value].value
-  return Object.hasOwn(legacyThemePacks, value) ? legacyThemePacks[value] ?? '' : ''
+  if (Object.hasOwn(legacyThemePacks, value)) return legacyThemePacks[value] ?? ''
+  if (customIds?.includes(value)) return value
+  return ''
 }
 
-export function isDarkOnlyTheme(pack?: string): boolean {
-  return Boolean(pack && themePackById[pack]?.darkOnly)
+export function isDarkOnlyTheme(pack?: string, customPacks?: readonly { id: string; darkOnly?: boolean }[]): boolean {
+  if (!pack) return false
+  if (themePackById[pack]?.darkOnly) return true
+  return Boolean(customPacks?.some(item => item.id === pack && item.darkOnly))
 }
 
 export function isMCBiomeTheme(pack?: string): boolean {

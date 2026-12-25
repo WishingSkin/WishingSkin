@@ -155,6 +155,10 @@ func (a *Server) inspectDynamicPackage(w http.ResponseWriter, r *http.Request) {
 		failure(w, 400, "插件包路由配置无效")
 		return
 	}
+	if _, err := a.extractAndValidatePluginThemes(data, pkg); err != nil {
+		failure(w, 400, "插件内主题包无效："+err.Error())
+		return
+	}
 	respond(w, 200, map[string]any{"package": pkg, "digest": runtimeplugin.Digest(data), "signedOfficial": signed})
 }
 
@@ -265,6 +269,10 @@ func (a *Server) activatePackage(ctx context.Context, data []byte, grants []stri
 			return errors.New("missing dependency")
 		}
 	}
+	bundledThemes, err := a.extractAndValidatePluginThemes(data, pkg)
+	if err != nil {
+		return err
+	}
 	steps, err := a.planPluginMigrations(ctx, pkg)
 	if err != nil {
 		return err
@@ -303,6 +311,35 @@ func (a *Server) activatePackage(ctx context.Context, data []byte, grants []stri
 		return errors.Join(errPluginUpgradePending, err)
 	}
 	a.registerDynamicContributions(item)
+	if tx, tErr := a.s.DB.BeginTx(ctx, nil); tErr != nil {
+		return errors.Join(errPluginUpgradePending, tErr)
+	} else {
+		defer tx.Rollback()
+		keep := make([]string, 0, len(bundledThemes))
+		for _, bt := range bundledThemes {
+			if err = a.upsertThemePackTx(ctx, tx, bt.manifest, bt.assets, bt.assetsVer, id); err != nil {
+				return errors.Join(errPluginUpgradePending, err)
+			}
+			keep = append(keep, bt.manifest.ID)
+		}
+		if len(keep) == 0 {
+			_, err = tx.ExecContext(ctx, a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=?"), id)
+		} else {
+			ph := strings.Repeat("?,", len(keep)-1) + "?"
+			args := make([]any, 0, len(keep)+1)
+			args = append(args, id)
+			for _, k := range keep {
+				args = append(args, k)
+			}
+			_, err = tx.ExecContext(ctx, a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=? AND pack_id NOT IN ("+ph+")"), args...)
+		}
+		if err != nil {
+			return errors.Join(errPluginUpgradePending, err)
+		}
+		if err = tx.Commit(); err != nil {
+			return errors.Join(errPluginUpgradePending, err)
+		}
+	}
 	if err = a.saveDynamicCheckpoint(ctx, pkg, state.PreviousEnabled, dynamicCheckpoint{Digest: item.Digest}); err != nil {
 		return errors.Join(errPluginUpgradePending, err)
 	}
@@ -466,6 +503,31 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM webhook_deliveries WHERE state<>'delivered' AND subscription_id IN (SELECT id FROM webhook_subscriptions WHERE plugin_id=?)"), id)
+	}
+	if err == nil {
+		var rows *sql.Rows
+		rows, err = tx.QueryContext(r.Context(), a.s.Bind("SELECT pack_id FROM custom_theme_packs WHERE source_plugin_id=?"), id)
+		if err == nil {
+			var removedIDs []string
+			for rows.Next() {
+				var pid string
+				if rows.Scan(&pid) == nil {
+					removedIDs = append(removedIDs, pid)
+				}
+			}
+			rows.Close()
+			if len(removedIDs) > 0 {
+				var rawApp string
+				if tx.QueryRowContext(r.Context(), "SELECT value FROM settings WHERE setting_key='site_appearance'").Scan(&rawApp) == nil {
+					var currentApp appearance
+					if json.Unmarshal([]byte(rawApp), &currentApp) == nil && slices.Contains(removedIDs, currentApp.ThemePack) {
+						currentApp.ThemePack = "default"
+						_ = a.putSetting(r.Context(), tx, "site_appearance", currentApp)
+					}
+				}
+				_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=?"), id)
+			}
+		}
 	}
 	if err == nil {
 		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "plugin.uninstall", "plugin", id)
