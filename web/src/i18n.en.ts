@@ -2436,4 +2436,11 @@ export const english: Record<string, string> = {
   "暂时无法校验合集明细": "Unable to verify collection items right now.",
   "暂时无法校验合集容量": "Unable to verify collection capacity right now.",
   "打开工具页": "Open tool",
+  "装扮套装已保存。": "Outfit saved.",
+  "添加材质": "Add item",
+  "自定义码": "Custom code",
+  "保留配置": "Keep config",
+  "剩余次数": "Remaining uses",
+  "合集标识": "Collection slug",
+  "版本": "Version",
 }

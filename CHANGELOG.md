@@ -13,14 +13,18 @@
 - **管理后台趋势面板与批量运营工具**：新增 7 / 14 / 30 天站点趋势统计（`GET /api/admin/trends`）、材质批量审核（`POST /api/admin/review/bulk`）、用户筛选（角色/状态/正版绑定/角色名）以及批量调整积分/发送通知（`POST /api/admin/users/bulk`）。
 - **繁体中文（`zh-TW`）完整本地化**：新增完整 `web/src/i18n.zh-TW.ts`（2,346 个唯一词条），前后端语言偏好与菜单均已支持 `zh-TW`。
 - **合规审计 JSON 导出（含 SHA-256 校验）**：`GET /api/admin/events` 与导出接口支持按时间、操作、目标类型与操作人筛选，并新增 `?format=json` 规范化 SHA-256 完整性哈希导出。
+- **自定义邀请码与活动积分码**：除随机生成外，支持管理员创建 4–32 位 ASCII 自定义邀请码与积分码（字母、数字、连字符或下划线，且以字母或数字开头）；新增近期邀请码列表与单条停用接口（`invitation.revoke`）。
+- **动态插件卸载配置选择**：卸载通过安装加入的动态插件时，支持选择保留或同时清除插件配置、API 密钥、键值数据与关联 Webhook（`?keepConfig=true|false`），管理后台插件卡片新增快捷「打开工具页」入口。
+- **角色多版本头颅 `/give` 指令与合集运营增强**：角色管理页新增快速获取玩家头颅 `/give` 指令面板（支持 `1.20.5+`、`1.16–1.20.4`、`1.13–1.15.2`、`1.8–1.12.2` 及按角色名/按贴图地址两种模式）；精选合集支持公开库可视化搜索添加、封面设置、公开库详情管理员快速加入合集及首页 `featured_collections` 橱窗；管理后台用户管理与审计记录支持筛选参数与 URL 查询同步。
 - **Host API 原子签到接口**：新增 `host.points.checkin` 权限与 `POST /v1/users/{id}/points/checkin`，与网页端共用 `performDailyCheckinTx` 保证北京时间同日防重锁。
 
 ### 伴随插件更新（[WishingSkin/plugins](https://github.com/WishingSkin/plugins)）
 
-- 新增官方插件 `wishingskin.bot-bridge`（`0.1.0`）：面向 QQ（OneBot v11）/ Discord / KOOK 群聊机器人的账号绑定（10 分钟一次性绑定码）、群聊每日签到（调用 `host.points.checkin`）、积分/角色立绘查询及站内事件推送。
-- 新增共享适配库 `shared/airelay`（复用池化 SSRF 防护传输层、密钥脱敏、推理强度预设及 HTTP 400/422 降级重试工具）。
+- 新增官方插件 `wishingskin.bot-bridge`（`0.1.0`）：面向 QQ（OneBot v11）/ Discord / KOOK 群聊机器人的账号绑定（10 分钟一次性绑定码）、解绑二次确认、群聊每日签到（调用 `host.points.checkin`）、积分/角色立绘查询（复用 `render-card` `/body` 与 `/avatar` 并脱敏内部错误）及站内事件推送，配套独立 AstrBot 插件 `astrbot_plugin_wishing_skin`（`v0.1.1`）。
+- 新增共享适配库 `shared/airelay`（复用池化 SSRF 防护传输层、密钥脱敏、推理强度预设、模型列表拉取及 HTTP 400/422 降级重试工具）。
+- `wishingskin.cape-studio`（`0.2.0`）：对齐 Minecraft 1.21+ Wiki 精确 42 种 `20×40` 旗帜图案、32/10 分类与织布机可视纹样/染料选择器，支持双向 `/give` 与分享链接解析导出、官方 Mojang `64×32` 鞘翅 UV 轮廓与 2D 双翼预览，默认采用黑色配色。
 - `wishingskin.ai-skin`（`0.1.0-beta.4`）：接入 `shared/airelay`，新增快捷模型预设档位（`fast_low` / `balanced_medium` / `quality_high`）以及站点月度预算与用户月度上限控制。
-- `wishingskin.skin-editor`（`0.2.1`）：接入 `shared/airelay`，新增可选推理强度与 `openai_images` / `openai_chat_image` HTTP 400/422 自动降级重试。
+- `wishingskin.skin-editor`（`0.2.1`）：接入 `shared/airelay`，新增双引擎局部重绘（`structured_llm` 像素网格 + `image_api` 图像重绘）、统一模型拉取与连通测试路由、常驻框选区域高亮框、可选推理强度与 HTTP 400/422 自动降级重试。
 - `tools/pack` 新增 `themes` 贡献点与 `host.points.checkin` 权限校验及 `.wstheme.zip` 打包支持。
 
 ### 兼容性

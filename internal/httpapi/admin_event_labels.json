@@ -377,6 +377,14 @@
     "webhook": {
       "zh-CN": "Webhook",
       "en": "Webhook"
+    },
+    "collection": {
+      "zh-CN": "精选合集",
+      "en": "Collection"
+    },
+    "theme": {
+      "zh-CN": "主题包",
+      "en": "Theme pack"
     }
   },
   "settings": {
