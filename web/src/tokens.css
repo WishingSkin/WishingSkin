@@ -1,5 +1,6 @@
 /* Shared geometry and semantic colors. Themes override palette tokens only. */
 :root {
+  color-scheme:light;
   --bg:#f4f6fa;
   --panel:#fff;
   --ink:#202b3d;
@@ -37,6 +38,7 @@
 }
 
 :root[data-theme=dark] {
+  color-scheme:dark;
   --bg:#111111;
   --panel:#191919;
   --ink:#eeeeee;
@@ -64,3 +66,4 @@
 :root[data-theme=dark][data-accent=orange]{--accent:#ffbb79;--accent-hover:#ffcea2;--accent-soft:#482e1b}
 :root[data-theme=dark][data-accent=teal]{--accent:#80dacb;--accent-hover:#a1e8dc;--accent-soft:#173d36}
 :root[data-theme=dark][data-accent=gray]{--accent:#cecece;--accent-hover:#eeeeee;--accent-soft:#303030}
+:root[data-wallpaper="1"]{--muted:color-mix(in srgb,var(--ink) 74%,var(--panel))}

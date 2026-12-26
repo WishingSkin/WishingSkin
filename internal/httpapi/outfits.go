@@ -101,6 +101,8 @@ func (a *Server) listOutfits(w http.ResponseWriter, r *http.Request) {
 			failure(w, 503, "暂时无法读取装扮套装")
 			return
 		}
+		o.SkinRecordID = strings.TrimSpace(o.SkinRecordID)
+		o.CapeRecordID = strings.TrimSpace(o.CapeRecordID)
 		items = append(items, o)
 	}
 	if rows.Err() != nil {
@@ -274,6 +276,8 @@ func (a *Server) updateOutfit(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法修改装扮套装")
 		return
 	}
+	out.SkinRecordID = strings.TrimSpace(out.SkinRecordID)
+	out.CapeRecordID = strings.TrimSpace(out.CapeRecordID)
 	if body.Name != nil {
 		name, ok := validOutfitName(*body.Name)
 		if !ok {
@@ -426,6 +430,8 @@ func (a *Server) applyOutfit(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法读取装扮套装")
 		return
 	}
+	skinID = strings.TrimSpace(skinID)
+	capeID = strings.TrimSpace(capeID)
 	if skinID != "" {
 		h, dm, _, avail, rErr := a.resolveOutfitTexture(r.Context(), tx, u.ID, skinID, "skin")
 		if rErr != nil {

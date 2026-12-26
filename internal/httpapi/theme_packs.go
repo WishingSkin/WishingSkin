@@ -474,6 +474,36 @@ func (a *Server) hasCustomThemePack(ctx context.Context, q settingReader, packID
 	return true, nil
 }
 
+func (a *Server) removeThemePacksAndResetAppearanceTx(ctx context.Context, tx *sql.Tx, packIDs []string) error {
+	if len(packIDs) == 0 {
+		return nil
+	}
+	var rawApp string
+	err := tx.QueryRowContext(ctx, "SELECT value FROM settings WHERE setting_key='site_appearance' FOR UPDATE").Scan(&rawApp)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		var currentApp appearance
+		if err := json.Unmarshal([]byte(rawApp), &currentApp); err != nil {
+			return err
+		}
+		if slices.Contains(packIDs, currentApp.ThemePack) {
+			currentApp.ThemePack = "default"
+			if err := a.putSetting(ctx, tx, "site_appearance", currentApp); err != nil {
+				return err
+			}
+		}
+	}
+	ph := strings.Repeat("?,", len(packIDs)-1) + "?"
+	args := make([]any, len(packIDs))
+	for i, id := range packIDs {
+		args[i] = id
+	}
+	_, err = tx.ExecContext(ctx, a.s.Bind("DELETE FROM custom_theme_packs WHERE pack_id IN ("+ph+")"), args...)
+	return err
+}
+
 func (a *Server) upsertThemePackTx(ctx context.Context, tx *sql.Tx, manifest ThemePackManifest, assets []parsedThemePackAsset, assetsVersion, sourcePluginID string) error {
 	var existingOwner string
 	err := tx.QueryRowContext(ctx, a.s.Bind("SELECT source_plugin_id FROM custom_theme_packs WHERE pack_id=? FOR UPDATE"), manifest.ID).Scan(&existingOwner)
@@ -573,17 +603,23 @@ func (a *Server) listPublicThemePacks(ctx context.Context) ([]publicThemePackVie
 }
 
 func buildExportThemePackZip(app appearance, id, nameZh, nameEn string) ([]byte, error) {
+	id = strings.TrimSpace(id)
 	if id == "" {
 		id = "custom.exported-theme"
 	}
 	if !themePackIDPattern.MatchString(id) || len(id) < 3 || len(id) > 64 || slices.Contains(runtimeplugin.BuiltInThemeIDs, id) {
 		return nil, errors.New("导出主题 ID 无效或与内置主题重名")
 	}
+	nameZh = strings.TrimSpace(nameZh)
+	nameEn = strings.TrimSpace(nameEn)
 	if nameZh == "" {
 		nameZh = "导出的自定义主题"
 	}
 	if nameEn == "" {
 		nameEn = "Exported Custom Theme"
+	}
+	if !validThemeText(nameZh, 1, 120, false) || !validThemeText(nameEn, 1, 120, false) {
+		return nil, errors.New("主题中英文名称须为 1–120 个字符且不能包含控制字符")
 	}
 	pickColor := func(m map[string]string, key, fallback string) string {
 		if m != nil && appearanceColor.MatchString(m[key]) {
@@ -598,6 +634,18 @@ func buildExportThemePackZip(app appearance, id, nameZh, nameEn string) ([]byte,
 	layout := app.LayoutPreset
 	if !validLayoutPreset(layout) {
 		layout = "default"
+	}
+	surfaceEffect := app.SurfaceEffect
+	if surfaceEffect != "" && surfaceEffect != "solid" && surfaceEffect != "translucent" && surfaceEffect != "glass" {
+		surfaceEffect = ""
+	}
+	surfaceOpacity := app.SurfaceOpacity
+	if surfaceOpacity != 0 && (surfaceOpacity < 35 || surfaceOpacity > 98) {
+		surfaceOpacity = 0
+	}
+	surfaceBlur := app.SurfaceBlur
+	if surfaceBlur != 0 && (surfaceBlur < 4 || surfaceBlur > 36) {
+		surfaceBlur = 0
 	}
 	manifest := ThemePackManifest{
 		SchemaVersion: 1,
@@ -614,9 +662,9 @@ func buildExportThemePackZip(app appearance, id, nameZh, nameEn string) ([]byte,
 		},
 		LightTokens:    app.Advanced.Light,
 		DarkTokens:     app.Advanced.Dark,
-		SurfaceEffect:  app.SurfaceEffect,
-		SurfaceOpacity: app.SurfaceOpacity,
-		SurfaceBlur:    app.SurfaceBlur,
+		SurfaceEffect:  surfaceEffect,
+		SurfaceOpacity: surfaceOpacity,
+		SurfaceBlur:    surfaceBlur,
 		FontPreset:     font,
 		LayoutPreset:   layout,
 	}
@@ -746,17 +794,9 @@ func (a *Server) adminDeleteThemePack(w http.ResponseWriter, r *http.Request) {
 		failure(w, 409, "该主题包由插件「"+sourcePlugin+"」提供，请通过卸载或升级对应插件管理")
 		return
 	}
-	if _, err := tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM custom_theme_packs WHERE pack_id=?"), id); err != nil {
+	if err := a.removeThemePacksAndResetAppearanceTx(r.Context(), tx, []string{id}); err != nil {
 		failure(w, 503, "暂时无法卸载主题包")
 		return
-	}
-	var rawApp string
-	if err := tx.QueryRowContext(r.Context(), "SELECT value FROM settings WHERE setting_key='site_appearance'").Scan(&rawApp); err == nil {
-		var currentApp appearance
-		if json.Unmarshal([]byte(rawApp), &currentApp) == nil && currentApp.ThemePack == id {
-			currentApp.ThemePack = "default"
-			_ = a.putSetting(r.Context(), tx, "site_appearance", currentApp)
-		}
 	}
 	if err := a.s.RecordAdminEvent(r.Context(), tx, u.ID, "theme_pack.delete", "theme", id); err != nil {
 		failure(w, 503, "暂时无法记录操作日志")

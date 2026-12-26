@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -519,11 +520,7 @@ func (a *Server) uploadTexture(w http.ResponseWriter, r *http.Request) {
 func (a *Server) createTextureUpload(w http.ResponseWriter, r *http.Request, userID int64, sessionToken string, input textureUploadInput) {
 	rec, status, errResp := a.createTextureRecordInternal(r, userID, sessionToken, input)
 	if status != 0 {
-		if errResp.pointsChanged {
-			respond(w, status, map[string]any{"error": errResp.message, "pointsRulesChanged": true})
-		} else {
-			failure(w, status, errResp.message)
-		}
+		writeTextureUploadError(w, status, errResp)
 		return
 	}
 	respond(w, 201, rec)
@@ -531,55 +528,123 @@ func (a *Server) createTextureUpload(w http.ResponseWriter, r *http.Request, use
 
 type textureUploadErr struct {
 	message       string
+	code          string
 	pointsChanged bool
 }
 
-func (a *Server) createTextureRecordInternal(r *http.Request, userID int64, sessionToken string, input textureUploadInput) (textureRecord, int, textureUploadErr) {
-	kind := input.Kind
-	if kind != "skin" && kind != "cape" {
-		return textureRecord{}, 400, textureUploadErr{message: "请选择皮肤或披风"}
+func writeTextureUploadError(w http.ResponseWriter, status int, errResp textureUploadErr) {
+	switch {
+	case errResp.pointsChanged:
+		respond(w, status, map[string]any{"error": errResp.message, "pointsRulesChanged": true})
+	case errResp.code != "":
+		respond(w, status, map[string]string{"error": errResp.message, "code": errResp.code})
+	default:
+		failure(w, status, errResp.message)
 	}
-	name := strings.TrimSpace(input.Name)
-	if name == "" || utf8.RuneCountInString(name) > 255 {
-		return textureRecord{}, 400, textureUploadErr{message: "材质名称不能为空且不能超过 255 个字符"}
-	}
-	description := strings.TrimSpace(input.Description)
-	if utf8.RuneCountInString(description) > maxDescription {
-		return textureRecord{}, 400, textureUploadErr{message: "材质描述不能超过 200 个字符"}
-	}
-	category := strings.TrimSpace(input.Category)
-	tags, err := normalizeTextureTags(input.Tags)
-	if err != nil {
-		return textureRecord{}, 400, textureUploadErr{message: "最多 10 个标签，每个 24 个字，仅使用文字、数字、空格、下划线或短横线"}
-	}
-	model := input.Model
-	if kind == "cape" || model == "" {
-		model = "default"
-	} else if model != "default" && model != "slim" {
-		return textureRecord{}, 400, textureUploadErr{message: "请选择标准或纤细手臂模型"}
-	}
-	data, config, err := textureimport.DecodePNG(bytes.NewReader(input.RawFile))
-	decodeErr := err
-	if err != nil && !errors.Is(err, textureimport.ErrDimensions) {
-		return textureRecord{}, 400, textureUploadErr{message: err.Error()}
-	}
-	sum := sha256.Sum256(data)
-	hash := hex.EncodeToString(sum[:])
+}
 
-	hookDecision := a.runTextureUploadHook(r.Context(), sdk.HookRequest{
-		Scope:     "texture.upload",
-		UserID:    userID,
-		Fields:    map[string]string{"name": name, "description": description, "category": category},
-		Kind:      kind,
-		Model:     model,
-		Tags:      tags,
-		Width:     config.Width,
-		Height:    config.Height,
-		SizeBytes: int64(len(data)),
-		SHA256:    hash,
-	}, data)
-	if hookDecision.Decision == "reject" {
-		return textureRecord{}, 400, textureUploadErr{message: hookDecision.Reason}
+func capacityTextureUploadErr(msg string) textureUploadErr {
+	if msg == "texture_account_capacity" || msg == "texture_site_capacity" {
+		return textureUploadErr{message: "无法保存材质文件", code: msg}
+	}
+	return textureUploadErr{message: msg}
+}
+
+func (a *Server) createTextureRecordInternal(r *http.Request, userID int64, sessionToken string, input textureUploadInput) (textureRecord, int, textureUploadErr) {
+	recs, status, errResp := a.createTextureRecordsBatchInternal(r, userID, sessionToken, []textureUploadInput{input})
+	if status != 0 {
+		return textureRecord{}, status, errResp
+	}
+	return recs[0], 0, textureUploadErr{}
+}
+
+func (a *Server) createTextureRecordsBatchInternal(r *http.Request, userID int64, sessionToken string, inputs []textureUploadInput) ([]textureRecord, int, textureUploadErr) {
+	if len(inputs) == 0 {
+		return nil, 0, textureUploadErr{}
+	}
+	type preparedUpload struct {
+		input        textureUploadInput
+		kind         string
+		name         string
+		description  string
+		category     string
+		tags         []string
+		model        string
+		data         []byte
+		width        int
+		height       int
+		decodeErr    error
+		hash         string
+		size         int64
+		hookDecision sdk.HookDecision
+		recordID     string
+		reviewState  string
+		reviewReason string
+	}
+	prepared := make([]preparedUpload, 0, len(inputs))
+	for _, input := range inputs {
+		kind := input.Kind
+		if kind != "skin" && kind != "cape" {
+			return nil, 400, textureUploadErr{message: "请选择皮肤或披风"}
+		}
+		name := strings.TrimSpace(input.Name)
+		if name == "" || utf8.RuneCountInString(name) > 255 {
+			return nil, 400, textureUploadErr{message: "材质名称不能为空且不能超过 255 个字符"}
+		}
+		description := strings.TrimSpace(input.Description)
+		if utf8.RuneCountInString(description) > maxDescription {
+			return nil, 400, textureUploadErr{message: "材质描述不能超过 200 个字符"}
+		}
+		category := strings.TrimSpace(input.Category)
+		tags, err := normalizeTextureTags(input.Tags)
+		if err != nil {
+			return nil, 400, textureUploadErr{message: "最多 10 个标签，每个 24 个字，仅使用文字、数字、空格、下划线或短横线"}
+		}
+		model := input.Model
+		if kind == "cape" || model == "" {
+			model = "default"
+		} else if model != "default" && model != "slim" {
+			return nil, 400, textureUploadErr{message: "请选择标准或纤细手臂模型"}
+		}
+		data, config, err := textureimport.DecodePNG(bytes.NewReader(input.RawFile))
+		decodeErr := err
+		if err != nil && !errors.Is(err, textureimport.ErrDimensions) {
+			return nil, 400, textureUploadErr{message: err.Error()}
+		}
+		sum := sha256.Sum256(data)
+		hash := hex.EncodeToString(sum[:])
+
+		hookDecision := a.runTextureUploadHook(r.Context(), sdk.HookRequest{
+			Scope:     "texture.upload",
+			UserID:    userID,
+			Fields:    map[string]string{"name": name, "description": description, "category": category},
+			Kind:      kind,
+			Model:     model,
+			Tags:      tags,
+			Width:     config.Width,
+			Height:    config.Height,
+			SizeBytes: int64(len(data)),
+			SHA256:    hash,
+		}, data)
+		if hookDecision.Decision == "reject" {
+			return nil, 400, textureUploadErr{message: hookDecision.Reason}
+		}
+		prepared = append(prepared, preparedUpload{
+			input:        input,
+			kind:         kind,
+			name:         name,
+			description:  description,
+			category:     category,
+			tags:         tags,
+			model:        model,
+			data:         data,
+			width:        config.Width,
+			height:       config.Height,
+			decodeErr:    decodeErr,
+			hash:         hash,
+			size:         int64(len(data)),
+			hookDecision: hookDecision,
+		})
 	}
 
 	if sessionToken == "" {
@@ -587,124 +652,211 @@ func (a *Server) createTextureRecordInternal(r *http.Request, userID int64, sess
 		case a.uploads <- struct{}{}:
 			defer func() { <-a.uploads }()
 		default:
-			return textureRecord{}, 429, textureUploadErr{message: "正在处理其他上传，请稍后重试"}
+			return nil, 429, textureUploadErr{message: "正在处理其他上传，请稍后重试"}
 		}
 	}
 
 	provider, err := a.objectStore(r.Context())
 	if err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "无法保存材质文件"}
+		return nil, 503, textureUploadErr{message: "无法保存材质文件"}
 	}
 	conn, releaseStorage, err := a.s.LeaseStorageConn(r.Context())
 	if err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "存储正在维护，请稍后重试"}
+		return nil, 503, textureUploadErr{message: "存储正在维护，请稍后重试"}
 	}
-	defer releaseStorage()
-	recordID, err := randomUUID()
-	if err != nil {
-		return textureRecord{}, 500, textureUploadErr{message: "无法创建材质记录"}
+	storageReleased := false
+	defer func() {
+		if !storageReleased {
+			releaseStorage()
+		}
+	}()
+	for i := range prepared {
+		recordID, err := randomUUID()
+		if err != nil {
+			return nil, 500, textureUploadErr{message: "无法创建材质记录"}
+		}
+		prepared[i].recordID = recordID
 	}
+
 	tx, err := conn.BeginTx(r.Context(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质记录"}
+		return nil, 503, textureUploadErr{message: "暂时无法保存材质记录"}
 	}
 	defer tx.Rollback()
 	var mode string
 	if err := tx.QueryRowContext(r.Context(), "SELECT value FROM settings WHERE setting_key='registration_mode' FOR UPDATE").Scan(&mode); err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法读取内容设置"}
+		return nil, 503, textureUploadErr{message: "暂时无法读取内容设置"}
 	}
 	policy, err := readContentPolicy(r.Context(), tx)
 	if err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法读取内容设置"}
+		return nil, 503, textureUploadErr{message: "暂时无法读取内容设置"}
 	}
-	_, err = textureimport.ValidatePNGForPolicy(kind, "", config.Width, config.Height, len(data), policy)
-	if err == nil {
-		err = decodeErr
-	}
-	if err != nil {
-		return textureRecord{}, 400, textureUploadErr{message: err.Error()}
-	}
-	if !policy.ValidCategory(category) {
-		return textureRecord{}, 400, textureUploadErr{message: "请选择有效分类"}
-	}
-	reviewState, reviewReason := "approved", ""
-	if policy.ReviewUploads || hookDecision.Decision == "review" {
-		reviewState = "pending"
-		reviewReason = hookDecision.Reason
+	for i := range prepared {
+		item := &prepared[i]
+		_, err = textureimport.ValidatePNGForPolicy(item.kind, "", item.width, item.height, len(item.data), policy)
+		if err == nil {
+			err = item.decodeErr
+		}
+		if err != nil {
+			return nil, 400, textureUploadErr{message: err.Error()}
+		}
+		if !policy.ValidCategory(item.category) {
+			return nil, 400, textureUploadErr{message: "请选择有效分类"}
+		}
+		item.reviewState, item.reviewReason = "approved", ""
+		if policy.ReviewUploads || item.hookDecision.Decision == "review" {
+			item.reviewState = "pending"
+			item.reviewReason = item.hookDecision.Reason
+		}
 	}
 	if sessionToken != "" {
 		if err := a.lockWebAccount(r.Context(), tx, userID, sessionToken); err != nil {
 			if errors.Is(err, errCredentials) {
-				return textureRecord{}, 401, textureUploadErr{message: "请先登录"}
+				return nil, 401, textureUploadErr{message: "请先登录"}
 			}
-			return textureRecord{}, 503, textureUploadErr{message: "暂时无法读取用户"}
+			return nil, 503, textureUploadErr{message: "暂时无法读取用户"}
 		}
 	} else {
 		var banned bool
 		err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT banned FROM users WHERE id=? FOR UPDATE"), userID).Scan(&banned)
 		if errors.Is(err, sql.ErrNoRows) {
-			return textureRecord{}, 404, textureUploadErr{message: "用户不存在"}
+			return nil, 404, textureUploadErr{message: "用户不存在"}
 		}
 		if err != nil {
-			return textureRecord{}, 503, textureUploadErr{message: "暂时无法读取用户"}
+			return nil, 503, textureUploadErr{message: "暂时无法读取用户"}
 		}
 		if banned {
-			return textureRecord{}, 403, textureUploadErr{message: "账号已被封禁"}
+			return nil, 403, textureUploadErr{message: "账号已被封禁"}
 		}
 	}
-	var deleted bool
-	err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT deleted FROM textures WHERE hash=? FOR UPDATE"), hash).Scan(&deleted)
-	existing := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法读取材质文件记录"}
-	}
-	if deleted {
-		return textureRecord{}, 409, textureUploadErr{message: "这份材质文件已被停用"}
-	}
-	size := int64(len(data))
-	if status, msg := a.checkTextureCapacityResult(r.Context(), tx, userID, size, existing); status != 0 {
-		return textureRecord{}, status, textureUploadErr{message: msg}
-	}
-	if err := a.chargePoints(r.Context(), tx, userID, "upload", recordID, input.ExpectedCost); err != nil {
-		switch {
-		case errors.Is(err, errPointRulesChanged):
-			return textureRecord{}, 409, textureUploadErr{message: "积分规则已变化，请核对更新后的费用再提交", pointsChanged: true}
-		case errors.Is(err, errPointsInsufficient):
-			return textureRecord{}, 402, textureUploadErr{message: "积分不足，无法完成操作"}
-		case errors.Is(err, errPointsOverflow):
-			return textureRecord{}, 409, textureUploadErr{message: "积分余额已达上限"}
-		default:
-			return textureRecord{}, 503, textureUploadErr{message: "积分操作暂不可用，请重试"}
+
+	dataByHash := make(map[string][]byte, len(prepared))
+	sizeByHash := make(map[string]int64, len(prepared))
+	uniqueHashes := make([]string, 0, len(prepared))
+	var accountAddSize int64
+	for _, item := range prepared {
+		accountAddSize += item.size
+		if _, seen := dataByHash[item.hash]; !seen {
+			dataByHash[item.hash] = item.data
+			sizeByHash[item.hash] = item.size
+			uniqueHashes = append(uniqueHashes, item.hash)
 		}
 	}
-	if !existing {
-		if _, err := tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO textures(hash,name,kind,model,is_public,deleted) VALUES(?,?,?,?,?,?)"), hash, name, kind, model, false, false); err != nil {
-			return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质文件记录"}
+	sort.Strings(uniqueHashes)
+
+	existingByHash := make(map[string]bool, len(uniqueHashes))
+	var siteAddSize int64
+	for _, hash := range uniqueHashes {
+		var deleted bool
+		err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT deleted FROM textures WHERE hash=? FOR UPDATE"), hash).Scan(&deleted)
+		existing := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, 503, textureUploadErr{message: "暂时无法读取材质文件记录"}
+		}
+		if deleted {
+			return nil, 409, textureUploadErr{message: "这份材质文件已被停用"}
+		}
+		existingByHash[hash] = existing
+		if !existing {
+			siteAddSize += sizeByHash[hash]
 		}
 	}
-	if err := a.recordTextureIntegrity(r.Context(), tx, hash, size); err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质文件记录"}
+
+	if status, msg := a.checkTextureBatchCapacityResult(r.Context(), tx, userID, accountAddSize, siteAddSize); status != 0 {
+		return nil, status, capacityTextureUploadErr(msg)
 	}
-	now := time.Now().Unix()
-	if _, err := tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO texture_records(record_id,file_hash,owner_id,name,description,kind,model,is_public,deleted,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)"), recordID, hash, userID, name, description, kind, model, input.IsPublic, false, now); err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质记录"}
-	}
-	if err := a.putTextureMetadata(r.Context(), tx, recordID, category, tags, reviewState, reviewReason); err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质信息"}
-	}
-	created, err := a.saveTextureFile(r.Context(), provider, hash, data)
+
+	rules, err := readPointRules(r.Context(), tx, true)
 	if err != nil {
-		if created && !existing {
-			_ = os.Remove(filepath.Join(a.cfg.TextureDir, hash))
+		return nil, 503, textureUploadErr{message: "积分操作暂不可用，请重试"}
+	}
+	uploadCost := rules.UploadCost
+	if !rules.Enabled {
+		uploadCost = 0
+	}
+	for _, item := range prepared {
+		if item.input.ExpectedCost != nil && *item.input.ExpectedCost != uploadCost {
+			return nil, 409, textureUploadErr{message: "积分规则已变化，请核对更新后的费用再提交", pointsChanged: true}
 		}
-		return textureRecord{}, 503, textureUploadErr{message: "无法保存材质文件"}
+	}
+	if uploadCost > 0 {
+		for _, item := range prepared {
+			if err := a.recordPointChange(r.Context(), tx, userID, -uploadCost, "upload", item.recordID); err != nil {
+				switch {
+				case errors.Is(err, errPointsInsufficient):
+					return nil, 402, textureUploadErr{message: "积分不足，无法完成操作"}
+				case errors.Is(err, errPointsOverflow):
+					return nil, 409, textureUploadErr{message: "积分余额已达上限"}
+				default:
+					return nil, 503, textureUploadErr{message: "积分操作暂不可用，请重试"}
+				}
+			}
+		}
+	}
+
+	insertedHashes := make(map[string]bool, len(uniqueHashes))
+	now := time.Now().Unix()
+	for _, item := range prepared {
+		if !existingByHash[item.hash] && !insertedHashes[item.hash] {
+			if _, err := tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO textures(hash,name,kind,model,is_public,deleted) VALUES(?,?,?,?,?,?)"), item.hash, item.name, item.kind, item.model, false, false); err != nil {
+				return nil, 503, textureUploadErr{message: "暂时无法保存材质文件记录"}
+			}
+			insertedHashes[item.hash] = true
+		}
+		if err := a.recordTextureIntegrity(r.Context(), tx, item.hash, item.size); err != nil {
+			return nil, 503, textureUploadErr{message: "暂时无法保存材质文件记录"}
+		}
+		if _, err := tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO texture_records(record_id,file_hash,owner_id,name,description,kind,model,is_public,deleted,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)"), item.recordID, item.hash, userID, item.name, item.description, item.kind, item.model, item.input.IsPublic, false, now); err != nil {
+			return nil, 503, textureUploadErr{message: "暂时无法保存材质记录"}
+		}
+		if err := a.putTextureMetadata(r.Context(), tx, item.recordID, item.category, item.tags, item.reviewState, item.reviewReason); err != nil {
+			return nil, 503, textureUploadErr{message: "暂时无法保存材质信息"}
+		}
+	}
+
+	var createdLocalFiles []string
+	cleanupLocal := func() {
+		for _, p := range createdLocalFiles {
+			_ = os.Remove(p)
+		}
+	}
+	for _, hash := range uniqueHashes {
+		created, err := a.saveTextureFile(r.Context(), provider, hash, dataByHash[hash])
+		if created && !existingByHash[hash] {
+			createdLocalFiles = append(createdLocalFiles, filepath.Join(a.cfg.TextureDir, hash))
+		}
+		if err != nil {
+			cleanupLocal()
+			return nil, 503, textureUploadErr{message: "无法保存材质文件"}
+		}
 	}
 	if err := tx.Commit(); err != nil {
-		return textureRecord{}, 503, textureUploadErr{message: "暂时无法保存材质记录"}
+		cleanupLocal()
+		return nil, 503, textureUploadErr{message: "暂时无法保存材质记录"}
 	}
+	storageReleased = true
 	releaseStorage()
-	a.publishPluginEvent(r.Context(), "texture.upload", userID, recordID)
-	return textureRecord{ID: recordID, FileHash: hash, Name: name, Description: description, Kind: kind, Model: model, Public: input.IsPublic, Owned: true, Category: category, Tags: tags, ReviewState: reviewState, ReviewReason: reviewReason, CreatedAt: now}, 0, textureUploadErr{}
+
+	records := make([]textureRecord, 0, len(prepared))
+	for _, item := range prepared {
+		a.publishPluginEvent(r.Context(), "texture.upload", userID, item.recordID)
+		records = append(records, textureRecord{
+			ID:           item.recordID,
+			FileHash:     item.hash,
+			Name:         item.name,
+			Description:  item.description,
+			Kind:         item.kind,
+			Model:        item.model,
+			Public:       item.input.IsPublic,
+			Owned:        true,
+			Category:     item.category,
+			Tags:         item.tags,
+			ReviewState:  item.reviewState,
+			ReviewReason: item.reviewReason,
+			CreatedAt:    now,
+		})
+	}
+	return records, 0, textureUploadErr{}
 }
 
 func (a *Server) updateAdminSettings(w http.ResponseWriter, r *http.Request) {

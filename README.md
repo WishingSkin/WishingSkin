@@ -123,7 +123,7 @@ go build -trimpath -o bin/wishingskin.exe ./cmd/wishingskin
 ### 上手与配置
 
 - [使用指南（玩家与站长）](docs/user-guide.md)：角色管理、皮肤上传规范、启动器与服务端接入、日常后台管理
-- [配置与 CLI 参考](docs/configuration.md)：全部环境变量、默认值与 9 个命令行子命令说明
+- [配置与 CLI 参考](docs/configuration.md)：全部环境变量、默认值与 10 个命令行子命令说明
 - [界面与首页设置](docs/interface-customization.md)：品牌文案、多区块首页、面板效果与高级颜色覆写
 - [主题包、材质与字体指南](docs/themes-and-assets.md)：14 套主题、实景壁纸、`client.jar` 材质提取与像素字体说明
 - [功能与限制](docs/feature-matrix.md)：全量功能清单与明确不支持的边界

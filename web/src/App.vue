@@ -464,16 +464,39 @@ const effectiveParticlesEnabled = computed(() => {
 })
 const showMcDisclaimer = computed(() => isMCFamilyTheme(effectiveThemePack.value) || Boolean(site.value.themeAssets?.count))
 const effectiveFontPreset = computed(() => (site.value.appearance.allowUserTheme && userFontPreset.value && fontPresetNames[userFontPreset.value] && userFontPreset.value !== 'custom') ? userFontPreset.value : (site.value.appearance.fontPreset || 'system'))
+const hasWallpaper = computed(() =>
+  effectiveMCBiome.value ||
+  Boolean(site.value.homepage.background?.image?.trim() || site.value.homepage.background?.imageUrl?.trim()) ||
+  Boolean(effectiveCustomThemePack.value?.lightSceneUrl?.trim() || effectiveCustomThemePack.value?.darkSceneUrl?.trim()),
+)
+const isPixelFont = computed(() => ['monocraft', 'fusion_pixel', 'ark_pixel'].includes(effectiveFontPreset.value))
+
+function syncRootVisualFlags() {
+  if (hasWallpaper.value) document.documentElement.dataset.wallpaper = '1'
+  else delete document.documentElement.dataset.wallpaper
+  if (isPixelFont.value) document.documentElement.dataset.fontPixel = '1'
+  else delete document.documentElement.dataset.fontPixel
+}
+watch([hasWallpaper, isPixelFont], syncRootVisualFlags, { immediate: true })
 
 function siteTheme() {
   setInterfaceAppearance(site.value.appearance.advanced)
+  syncRootVisualFlags()
   document.documentElement.dataset.accent = site.value.appearance.accent
   const surface = site.value.appearance.surfaceEffect || 'solid'
   document.documentElement.dataset.surface = surface
   const opacity = site.value.appearance.surfaceOpacity
   const blur = site.value.appearance.surfaceBlur
-  if ((surface === 'translucent' || surface === 'glass') && opacity && opacity >= 35 && opacity <= 98) {
-    document.documentElement.style.setProperty('--surface-opacity', `${opacity}%`)
+  const minWallpaperOpacity = isPixelFont.value ? 85 : 82
+  if (surface === 'translucent' || surface === 'glass') {
+    if (opacity && opacity >= 35 && opacity <= 98) {
+      const effectiveOpacity = hasWallpaper.value ? Math.max(opacity, minWallpaperOpacity) : opacity
+      document.documentElement.style.setProperty('--surface-opacity', `${effectiveOpacity}%`)
+    } else if (hasWallpaper.value) {
+      document.documentElement.style.setProperty('--surface-opacity', `${minWallpaperOpacity}%`)
+    } else {
+      document.documentElement.style.removeProperty('--surface-opacity')
+    }
   } else {
     document.documentElement.style.removeProperty('--surface-opacity')
   }
@@ -1314,10 +1337,14 @@ onBeforeUnmount(() => {
   </AppModal>
   <div class="app-shell">
     <header class="topbar">
-      <a class="brand" href="/" :aria-label="t('{name} 首页', { name: site.name })" :title="site.name"><img v-if="site.appearance.logoImage" class="brand-logo" :src="site.appearance.logoImage" alt="" width="36" height="36" /><BrandMark v-else :size="36" /><span class="brand-name"><template v-if="site.name === 'WishingSkin'">Wishing<span class="brand-light">Skin</span></template><template v-else>{{ site.name }}</template></span></a>
+      <div class="topbar-start">
+        <a class="brand" href="/" :aria-label="t('{name} 首页', { name: site.name })" :title="site.name"><img v-if="site.appearance.logoImage" class="brand-logo" :src="site.appearance.logoImage" alt="" width="36" height="36" /><BrandMark v-else :size="36" /><span class="brand-name"><template v-if="site.name === 'WishingSkin'">Wishing<span class="brand-light">Skin</span></template><template v-else>{{ site.name }}</template></span></a>
+        <nav class="topbar-nav" :aria-label="t('主导航')">
+          <button class="topbar-link" :class="{ active: routePath === '/library' || !!libraryDetailId }" type="button" :aria-current="(routePath === '/library' || !!libraryDetailId) ? 'page' : undefined" @click="navigate('/library')"><InterfaceIcon name="library" />{{ t('公开库') }}</button>
+          <button class="topbar-link" :class="{ active: isCollectionsRoute }" type="button" :aria-current="isCollectionsRoute ? 'page' : undefined" @click="navigate('/collections')">{{ t('精选合集') }}</button>
+        </nav>
+      </div>
       <div class="topbar-actions">
-        <button class="topbar-link" :class="{ active: routePath === '/library' || !!libraryDetailId }" type="button" :aria-current="(routePath === '/library' || !!libraryDetailId) ? 'page' : undefined" @click="navigate('/library')"><InterfaceIcon name="library" />{{ t('公开库') }}</button>
-        <button class="topbar-link" :class="{ active: isCollectionsRoute }" type="button" :aria-current="isCollectionsRoute ? 'page' : undefined" @click="navigate('/collections')">{{ t('精选合集') }}</button>
         <NoticeCenter :notice="site.notice" :format="site.noticeFormat" :signed-in="!!user" :user-id="user?.id" :csrf-token="csrfToken" @navigate="navigate" @expired="expireSession" />
         <AccountMenu :user="user" :avatar-version="avatarVersion" :dark="dark" :dark-only="effectiveDarkOnly" :mc-biome="effectiveMCBiome" :particles-enabled="effectiveParticlesEnabled" :allow-user-theme="!!site.appearance.allowUserTheme" :user-theme-pack="userThemePack" :custom-theme-packs="site.customThemePacks" :user-font-preset="userFontPreset" :logout-busy="logoutBusy" @navigate="navigate" @theme="toggleTheme" @toggle-particles="toggleParticles" @update:theme-pack="setUserThemePack" @update:font-preset="setUserFontPreset" @logout="logout" />
       </div>

@@ -185,3 +185,170 @@ func TestV050FeaturesBothDatabases(t *testing.T) {
 		})
 	}
 }
+
+func TestV050OutfitsCollectionsAndCreatorStatsBothDatabases(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			f := newManagementApp(t, dialect)
+			now := time.Now().Unix()
+
+			skinBytes := makeTestSkinPNG(t)
+			capeBytes := makeTestCapePNG(t)
+			skinHashSum := sha256.Sum256(skinBytes)
+			capeHashSum := sha256.Sum256(capeBytes)
+			skinHash := hex.EncodeToString(skinHashSum[:])
+			capeHash := hex.EncodeToString(capeHashSum[:])
+			f.exec("INSERT INTO textures(hash,name,kind,model,is_public,deleted) VALUES(?,?,?,?,?,?)", skinHash, "solo-skin", "skin", "slim", true, false)
+			f.exec("INSERT INTO textures(hash,name,kind,model,is_public,deleted) VALUES(?,?,?,?,?,?)", capeHash, "solo-cape", "cape", "default", true, false)
+
+			skinRecID := "11111111111111111111111111111111"
+			capeRecID := "22222222222222222222222222222222"
+			f.exec("INSERT INTO texture_records(record_id,file_hash,owner_id,name,description,kind,model,is_public,deleted,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", skinRecID, skinHash, 1, "Solo Skin", "", "skin", "slim", true, false, now)
+			f.exec("INSERT INTO texture_records(record_id,file_hash,owner_id,name,description,kind,model,is_public,deleted,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", capeRecID, capeHash, 1, "Solo Cape", "", "cape", "default", true, false, now)
+			f.exec("INSERT INTO texture_metadata(record_id,category,tags,review_state,review_reason) VALUES(?,?,?,?,?)", skinRecID, "", "[]", "approved", "")
+			f.exec("INSERT INTO texture_metadata(record_id,category,tags,review_state,review_reason) VALUES(?,?,?,?,?)", capeRecID, "", "[]", "approved", "")
+
+			charResp := f.call(1, "POST", "/api/characters", map[string]any{"name": "SoloHero"})
+			webStatus(t, charResp, 201)
+			var ch Character
+			_ = json.Unmarshal(charResp.Body.Bytes(), &ch)
+
+			// 1. Skin-only outfit + Cape-only outfit (no CHAR(32) space padding on PostgreSQL).
+			skinOutfitResp := f.call(1, "POST", "/api/outfits", map[string]any{
+				"name":         "Skin Only",
+				"skinRecordId": skinRecID,
+				"skinModel":    "slim",
+			})
+			webStatus(t, skinOutfitResp, 201)
+			var skinOutfit outfitView
+			_ = json.Unmarshal(skinOutfitResp.Body.Bytes(), &skinOutfit)
+
+			capeOutfitResp := f.call(1, "POST", "/api/outfits", map[string]any{
+				"name":         "Cape Only",
+				"capeRecordId": capeRecID,
+			})
+			webStatus(t, capeOutfitResp, 201)
+			var capeOutfit outfitView
+			_ = json.Unmarshal(capeOutfitResp.Body.Bytes(), &capeOutfit)
+
+			listOutfitsResp := f.call(1, "GET", "/api/outfits", nil)
+			webStatus(t, listOutfitsResp, 200)
+			var listed struct {
+				Outfits []outfitView `json:"outfits"`
+			}
+			if err := json.Unmarshal(listOutfitsResp.Body.Bytes(), &listed); err != nil || len(listed.Outfits) != 2 {
+				t.Fatalf("unexpected outfits list: %s err=%v", listOutfitsResp.Body.String(), err)
+			}
+			for _, o := range listed.Outfits {
+				switch o.ID {
+				case skinOutfit.ID:
+					if o.SkinRecordID != skinRecID || o.CapeRecordID != "" || !o.SkinAvailable || o.CapeAvailable {
+						t.Fatalf("skin-only outfit corrupted: %+v", o)
+					}
+				case capeOutfit.ID:
+					if o.SkinRecordID != "" || o.SkinModel != "" || o.CapeRecordID != capeRecID || o.SkinAvailable || !o.CapeAvailable {
+						t.Fatalf("cape-only outfit corrupted: %+v", o)
+					}
+				}
+			}
+
+			// Update & apply both outfits.
+			updSkin := f.call(1, "PATCH", "/api/outfits/"+skinOutfit.ID, map[string]any{"name": "Skin Only v2"})
+			webStatus(t, updSkin, 200)
+			updCape := f.call(1, "PATCH", "/api/outfits/"+capeOutfit.ID, map[string]any{"name": "Cape Only v2"})
+			webStatus(t, updCape, 200)
+
+			applySkin := f.call(1, "POST", "/api/outfits/"+skinOutfit.ID+"/apply", map[string]any{"characterId": ch.ID})
+			webStatus(t, applySkin, 200)
+			applyCape := f.call(1, "POST", "/api/outfits/"+capeOutfit.ID+"/apply", map[string]any{"characterId": ch.ID})
+			webStatus(t, applyCape, 200)
+			var afterApply Character
+			_ = json.Unmarshal(applyCape.Body.Bytes(), &afterApply)
+			if afterApply.SkinHash != skinHash || afterApply.CapeHash != capeHash || afterApply.Model != "slim" {
+				t.Fatalf("unexpected character after skin+cape solo outfits: %+v", afterApply)
+			}
+
+			// 2. Creator stats (totalLikes & totalCollections) on both MySQL and PostgreSQL.
+			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 2, skinRecID, now)
+			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 3, skinRecID, now)
+			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 2, capeRecID, now)
+			f.exec("INSERT INTO wardrobe(user_id,record_id) VALUES(?,?)", 2, skinRecID)
+			f.exec("INSERT INTO wardrobe(user_id,record_id) VALUES(?,?)", 3, capeRecID)
+
+			creatorResp := f.call(0, "GET", "/api/creators/1", nil)
+			webStatus(t, creatorResp, 200)
+			var cp creatorProfileView
+			if err := json.Unmarshal(creatorResp.Body.Bytes(), &cp); err != nil {
+				t.Fatal(err)
+			}
+			if cp.PublicTextureCount != 2 || cp.TotalLikes != 3 || cp.TotalCollections != 2 {
+				t.Fatalf("unexpected creator stats: %+v", cp)
+			}
+
+			// 3. Empty collection -> first add item sets cover automatically; CREATE & PATCH return accurate itemCount & cover.
+			emptyColResp := f.call(3, "POST", "/api/admin/collections", map[string]any{
+				"slug":       "empty-first-cover",
+				"title":      "Empty Initially",
+				"isFeatured": true,
+			})
+			webStatus(t, emptyColResp, 201)
+			var emptyCol collectionView
+			if err := json.Unmarshal(emptyColResp.Body.Bytes(), &emptyCol); err != nil {
+				t.Fatal(err)
+			}
+			if emptyCol.CoverRecordID != "" || emptyCol.CoverFileHash != "" || emptyCol.ItemCount != 0 {
+				t.Fatalf("unexpected empty collection view: %+v", emptyCol)
+			}
+			webStatus(t, f.call(3, "POST", "/api/admin/collections/"+emptyCol.ID+"/items", map[string]string{"recordId": skinRecID}), 200)
+
+			pubAfterAdd := f.call(0, "GET", "/api/collections/empty-first-cover", nil)
+			webStatus(t, pubAfterAdd, 200)
+			var pubDetail struct {
+				Collection collectionView `json:"collection"`
+			}
+			_ = json.Unmarshal(pubAfterAdd.Body.Bytes(), &pubDetail)
+			if pubDetail.Collection.CoverRecordID != skinRecID || pubDetail.Collection.CoverFileHash != skinHash || pubDetail.Collection.CoverKind != "skin" || pubDetail.Collection.CoverModel != "slim" || pubDetail.Collection.ItemCount != 1 {
+				t.Fatalf("expected auto-assigned cover after first item add, got %+v", pubDetail.Collection)
+			}
+
+			// PATCH collection returns accurate itemCount and cover fields.
+			patchCol := f.call(3, "PATCH", "/api/admin/collections/"+emptyCol.ID, map[string]any{
+				"title":     "Updated Title",
+				"recordIds": []string{skinRecID, capeRecID},
+			})
+			webStatus(t, patchCol, 200)
+			var patchedCol collectionView
+			if err := json.Unmarshal(patchCol.Body.Bytes(), &patchedCol); err != nil {
+				t.Fatal(err)
+			}
+			if patchedCol.Title != "Updated Title" || patchedCol.ItemCount != 2 || patchedCol.CoverFileHash != skinHash || patchedCol.CoverKind != "skin" || patchedCol.CoverModel != "slim" {
+				t.Fatalf("PATCH collection returned stale/incomplete view: %+v", patchedCol)
+			}
+
+			// 4. Cover visibility: pending review hides coverFileHash/kind/model; deleting underlying texture file also hides them.
+			f.exec("UPDATE texture_metadata SET review_state='pending' WHERE record_id=?", skinRecID)
+			pubPendingCover := f.call(0, "GET", "/api/collections/empty-first-cover", nil)
+			webStatus(t, pubPendingCover, 200)
+			pubDetail = struct {
+				Collection collectionView `json:"collection"`
+			}{}
+			_ = json.Unmarshal(pubPendingCover.Body.Bytes(), &pubDetail)
+			if pubDetail.Collection.CoverFileHash != "" || pubDetail.Collection.CoverKind != "" || pubDetail.Collection.CoverModel != "" || pubDetail.Collection.ItemCount != 1 {
+				t.Fatalf("pending cover leaked or wrong itemCount: %+v", pubDetail.Collection)
+			}
+
+			// Approve skin again, then mark underlying textures row deleted=TRUE.
+			f.exec("UPDATE texture_metadata SET review_state='approved' WHERE record_id=?", skinRecID)
+			f.exec("UPDATE textures SET deleted=TRUE WHERE hash=?", skinHash)
+			pubDeletedCover := f.call(0, "GET", "/api/collections/empty-first-cover", nil)
+			webStatus(t, pubDeletedCover, 200)
+			pubDetail = struct {
+				Collection collectionView `json:"collection"`
+			}{}
+			_ = json.Unmarshal(pubDeletedCover.Body.Bytes(), &pubDetail)
+			if pubDetail.Collection.CoverFileHash != "" || pubDetail.Collection.CoverKind != "" || pubDetail.Collection.CoverModel != "" || pubDetail.Collection.ItemCount != 1 {
+				t.Fatalf("deleted texture file cover leaked or wrong itemCount: %+v", pubDetail.Collection)
+			}
+		})
+	}
+}

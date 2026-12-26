@@ -1,6 +1,6 @@
 # 备份与恢复
 
-WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 31），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
+WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL dump，也不能替代 BS 迁移快照）。当前备份格式为 `1`，要求目标数据库与当前程序 schema 版本完全一致（当前为 schema 32），不支持跨版本自动恢复或 schema 降级。旧 schema 备份必须先用对应旧版本恢复到独立空目标，再由新程序执行 `migrate` 升级。
 
 ## 备份包含与排除的内容
 
@@ -8,9 +8,9 @@ WishingSkin 提供应用层的完整离线备份与恢复工具（不执行 SQL 
 
 备份目录由完成清单 `manifest.json`、各业务表 JSONL、`textures/` 以及动态插件 `plugins/` 组成，完整保留：
 
-- 账号、密码哈希与盐、邮箱验证状态、加密的 TOTP 密钥与恢复码摘要、Passkey 公钥凭证（`user_passkeys`）、用户安全与 2FA 偏好（`user_security_preferences`）、OIDC / 外部身份绑定、正版 Minecraft 验证绑定（`minecraft_verifications`）、OAuth2 客户端与权限范围（`allowed_scopes`）、个人资料与头像设置。
-- 角色 UUID 与外观绑定、材质记录与物理文件（含已下架文件）、审核元数据、个人衣柜与别名、个人通知收件箱记录（`user_notifications`），以及材质点赞记录（`texture_likes`）。
-- 站点设置（含品牌、Logo、主题包、导入的方块/粒子贴图、自定义字体、首页区块与背景、公告格式、官方模块配置与 Yggdrasil 签名私钥）、迁移状态、管理审计及字段级变更详情、举报记录、积分余额与流水，以及从 BS 迁入的只读 `legacy_reports` 历史。
+- 账号（含 `users.created_at`）、密码哈希与盐、邮箱验证状态、加密的 TOTP 密钥与恢复码摘要、Passkey 公钥凭证（`user_passkeys`）、用户安全与 2FA 偏好（`user_security_preferences`）、OIDC / 外部身份绑定、正版 Minecraft 验证绑定（`minecraft_verifications`）、OAuth2 客户端与权限范围（`allowed_scopes`）、个人资料与头像设置。
+- 角色 UUID 与外观绑定、角色穿搭套装（`character_outfits`）、材质记录与物理文件（含已下架文件）、审核元数据、个人衣柜与别名、精选材质合集（`texture_collections`、`texture_collection_items`）、个人通知收件箱记录（`user_notifications`），以及材质点赞记录（`texture_likes`）。
+- 站点设置（含品牌、Logo、主题包、自定义主题包及资源 `custom_theme_packs` / `custom_theme_pack_assets`、导入的方块/粒子贴图、自定义字体、首页区块与背景、公告格式、官方模块配置与 Yggdrasil 签名私钥）、迁移状态、管理审计及字段级变更详情、举报记录、积分余额与流水，以及从 BS 迁入的只读 `legacy_reports` 历史。
 - 大整数统一以十进制字符串编码，防止精度丢失；`NULL` 原样保留。每张表记录行数和 SHA-256，每份受引用材质记录大小和独立 SHA-256（孤立文件、临时文件与旧迁移清单不复制）。
 
 ### 不保存在备份中的数据

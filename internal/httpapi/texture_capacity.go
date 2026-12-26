@@ -38,6 +38,14 @@ func (a *Server) checkTextureCapacity(w http.ResponseWriter, ctx context.Context
 }
 
 func (a *Server) checkTextureCapacityResult(ctx context.Context, tx *sql.Tx, userID, size int64, existing bool) (int, string) {
+	siteAdd := size
+	if existing {
+		siteAdd = 0
+	}
+	return a.checkTextureBatchCapacityResult(ctx, tx, userID, size, siteAdd)
+}
+
+func (a *Server) checkTextureBatchCapacityResult(ctx context.Context, tx *sql.Tx, userID, accountAddSize, siteAddSize int64) (int, string) {
 	accountLimit, siteLimit, err := a.effectiveTextureLimits(ctx, tx)
 	if err != nil {
 		return 503, "暂时无法读取存储配额设置"
@@ -51,13 +59,13 @@ func (a *Server) checkTextureCapacityResult(ctx context.Context, tx *sql.Tx, use
 		args      []any
 	}
 	var checks []capacityCheck
-	if accountLimit > 0 {
-		checks = append(checks, capacityCheck{accountLimit - size,
+	if accountLimit > 0 && accountAddSize > 0 {
+		checks = append(checks, capacityCheck{accountLimit - accountAddSize,
 			" FROM texture_records t LEFT JOIN texture_file_integrity i ON i.file_hash=t.file_hash WHERE t.owner_id=? AND t.deleted=FALSE",
 			"t.file_hash", "texture_account_capacity", http.StatusConflict, []any{userID}})
 	}
-	if !existing && siteLimit > 0 {
-		checks = append(checks, capacityCheck{siteLimit - size,
+	if siteLimit > 0 && siteAddSize > 0 {
+		checks = append(checks, capacityCheck{siteLimit - siteAddSize,
 			" FROM textures t LEFT JOIN texture_file_integrity i ON i.file_hash=t.hash WHERE TRUE",
 			"t.hash", "texture_site_capacity", http.StatusInsufficientStorage, nil})
 	}

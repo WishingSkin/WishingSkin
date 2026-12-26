@@ -91,9 +91,9 @@ go run ./testdata/bs/generate.go artifacts/generated-bs-fixture
 - **视觉 Token（`web/src/tokens.css`）**：字号收敛为 12 / 14 / 20 px，首页主标题为 40 px；圆角收敛为控件 6 px、卡片 12 px、弹窗 16 px；阴影分为卡片与浮层两档；空间动效使用 `--ease-spring`，并在 `prefers-reduced-motion: reduce` 下退化。所有组件必须引用语义变量（二维码白底使用独立 `--qr-paper`）。
 - **主题、壁纸与像素粒子**：
   - `themes.css`、`themePacks.ts`、`themeTextures.ts`、`themeFonts.ts` 与 `BiomeParticles.vue` 共同实现默认 + 13 套主题（含 8 套 MC 主题的 15 张 16:9 体素实景 WebP 壁纸、首页 `sticky` `100dvh` 双幕切换与全群系低密度原版像素粒子）及按需加载的 OFL 1.1 开源像素字体。
-  - 面板半透明/毛玻璃效果由 `--surface-opacity` 与 `--surface-blur` 控制，并在 `prefers-reduced-transparency: reduce` 下回退为实色；CSS 中 `-webkit-backdrop-filter` 须写在标准 `backdrop-filter` 之前，避免压缩后丢失标准属性。
+  - 面板半透明/毛玻璃效果由 `--surface-opacity` 与 `--surface-blur` 控制，并在 `prefers-reduced-transparency: reduce` 下回退为实色；启用壁纸（`data-wallpaper="1"`）时前端自动将半透明/毛玻璃渲染不透明度下限钳制在 `>= 82%`（叠加像素字体 `data-font-pixel="1"` 时 `>= 85%`），并在浅深主题显式声明 `color-scheme`；CSS 中 `-webkit-backdrop-filter` 须写在标准 `backdrop-filter` 之前，避免压缩后丢失标准属性。
 - **品牌标与图标**：默认品牌标识为自适应主题色的 `BrandMark.vue`（与 `web/public/favicon.svg`、`docs/assets/logo.svg` 保持统一）；界面线条图标由 `AppIcon` 内嵌 Heroicons outline SVG（许可见[第三方声明](../THIRD_PARTY_NOTICES.md)），`InterfaceIcon` 保留管理员短文本覆盖。加载状态复用 `LoadingSkeleton`。
-- **多语言与文案**：界面同时维护简体中文与 English（`web/src/i18n.en.ts`），新增或调整中文 `t('...')` 文案时须同步补齐英文映射。
+- **多语言与文案**：界面同时维护简体中文、繁體中文（`web/src/i18n.zh-TW.ts`）与 English（`web/src/i18n.en.ts`），新增或调整中文 `t('...')` 文案时须同步补齐英文与繁体中文映射。
 - **路由与 404 契约**：前后端共享 `internal/httpapi/page_routes.json`（含旧路径兼容映射，如 `/user/materials` → `/user/resources`），新增页面须同步更新该清单。拼写错误或不存在的子路径统一呈现 404（直接 GET 返回 HTTP 404），不静默回退到父页面。同工作区切换子页仅对 `data-panel-region` 区域播放局部过渡动画。
 - **筛选与管理记录**：公开库、我的材质和衣柜共用 `ResourceFilters`。管理记录的中英文标签共用 `internal/httpapi/admin_event_labels.json`，支持关键词与 `#编号` 搜索，列表和 CSV 导出复用同一筛选逻辑。
 - **社区插件**：接口与运行契约见[社区插件 SDK](community-plugin-sdk.md)，插件应只通过宿主公开接口交互，不直接读写核心业务表。

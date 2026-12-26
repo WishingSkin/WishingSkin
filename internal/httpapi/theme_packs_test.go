@@ -4,11 +4,19 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	rp "github.com/WishingSkin/WishingSkin/internal/runtimeplugin"
+	sdk "github.com/WishingSkin/WishingSkin/pkg/plugin"
 )
 
 func buildTestThemeZIP(t *testing.T, manifest ThemePackManifest, extra map[string][]byte) []byte {
@@ -132,6 +140,20 @@ func TestParseThemePackArchiveAndRejections(t *testing.T) {
 	if _, _, _, err := parseThemePackArchive(buildTestThemeZIP(t, badPath, map[string][]byte{"assets/spark.png": particlePNG})); err == nil {
 		t.Fatal("expected path traversal to fail")
 	}
+
+	// Export rejects invalid names (too long or control chars).
+	for _, tc := range []struct {
+		nameZh, nameEn string
+	}{
+		{strings.Repeat("中", 121), "Valid"},
+		{"合法", strings.Repeat("a", 121)},
+		{"非法\n换行", "Valid"},
+		{"合法", "Bad\x00Null"},
+	} {
+		if _, err := buildExportThemePackZip(appearance{}, "custom.bad-name", tc.nameZh, tc.nameEn); err == nil {
+			t.Fatalf("expected buildExportThemePackZip to reject nameZh=%q nameEn=%q", tc.nameZh, tc.nameEn)
+		}
+	}
 }
 
 func TestCustomThemePacksBothDatabases(t *testing.T) {
@@ -177,10 +199,19 @@ func TestCustomThemePacksBothDatabases(t *testing.T) {
 				t.Fatalf("theme pack asset serve failed: %d headers=%v", assetResp.Code, assetResp.Header())
 			}
 
-			// Export current appearance.
+			// Export current appearance and re-import round-trip.
 			expResp := f.raw(3, "GET", "/api/admin/theme-packs/export?id=custom.exp&nameZh=测试&nameEn=Test", "", nil)
 			if expResp.Code != 200 || expResp.Header().Get("Content-Type") != "application/zip" {
 				t.Fatalf("theme pack export failed: %d", expResp.Code)
+			}
+			reimportResp := f.raw(3, "POST", "/api/admin/theme-packs", "application/zip", expResp.Body.Bytes())
+			if reimportResp.Code != 201 {
+				t.Fatalf("exported theme pack re-import failed: %d %s", reimportResp.Code, reimportResp.Body.String())
+			}
+			// Invalid export name returns 400.
+			badExp := f.raw(3, "GET", "/api/admin/theme-packs/export?id=custom.bad&nameZh="+strings.Repeat("a", 121)+"&nameEn=Ok", "", nil)
+			if badExp.Code != 400 {
+				t.Fatalf("expected 400 for oversized export nameZh, got %d %s", badExp.Code, badExp.Body.String())
 			}
 
 			// Delete pack -> resets active themePack to default.
@@ -191,6 +222,127 @@ func TestCustomThemePacksBothDatabases(t *testing.T) {
 			siteAfter := f.raw(0, "GET", "/api/site", "", nil)
 			if strings.Contains(siteAfter.Body.String(), `"themePack":"studio.obsidian"`) {
 				t.Fatalf("expected active themePack reset to default after delete, got %s", siteAfter.Body.String())
+			}
+		})
+	}
+}
+
+func buildPluginWithThemesArchive(t *testing.T, pkg rp.Package, executable string, binary []byte, themeFiles map[string][]byte) []byte {
+	t.Helper()
+	manifest, _ := json.Marshal(pkg)
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	entries := []struct {
+		name string
+		data []byte
+	}{{"plugin.json", manifest}, {executable, binary}, {"index.html", []byte("<h1>ThemePlugin</h1>")}}
+	for name, data := range themeFiles {
+		entries = append(entries, struct {
+			name string
+			data []byte
+		}{name, data})
+	}
+	for _, entry := range entries {
+		fw, err := z.Create(entry.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write(entry.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestDynamicPluginThemeUpgradeCapacityAndUninstallBothDatabases(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "echo")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	cmd := exec.Command("go", "build", "-o", exe, "../runtimeplugin/testdata/echo")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build echo fixture: %v %s", err, out)
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeThemeZip := func(id, name string) []byte {
+		return buildTestThemeZIP(t, ThemePackManifest{
+			SchemaVersion: 1,
+			ID:            id,
+			Version:       "1.0.0",
+			NameZh:        name,
+			NameEn:        name,
+			Swatches:      [4]string{"#f5f7fb", "#2563eb", "#0f172a", "#60a5fa"},
+		}, nil)
+	}
+
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			f := newManagementApp(t, dialect)
+			defer f.app.dynamic.Close()
+
+			// Install plugin v1 with theme "plug.v1".
+			pkgV1 := rp.Package{
+				Manifest: sdk.Manifest{
+					ID:          "example.themeplug",
+					Name:        "Theme Plugin",
+					Version:     "1.0.0",
+					Permissions: []string{"routes.admin"},
+				},
+				Protocol:    1,
+				Executables: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: filepath.Base(exe)},
+				Routes:      []rp.Route{{Method: "POST", Path: "/data", Access: "admin"}},
+				Themes:      []sdk.ThemeContribution{{ID: "plug.v1", Path: "themes/v1.wstheme.zip"}},
+			}
+			arcV1 := buildPluginWithThemesArchive(t, pkgV1, filepath.Base(exe), binary, map[string][]byte{
+				"themes/v1.wstheme.zip": makeThemeZip("plug.v1", "Plug V1"),
+			})
+			webStatus(t, postPluginTestPackage(f, "/api/admin/plugin-packages/install", bytes.NewReader(arcV1), rp.Digest(arcV1), pkgV1.Manifest.Permissions), 200)
+
+			// Activate plug.v1 as active site themePack.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/appearance", map[string]any{
+				"accent": "blue", "defaultTheme": "dark", "themePack": "plug.v1",
+				"surfaceEffect": "solid", "fontPreset": "system", "fontScope": "headings", "advanced": map[string]any{},
+			}), 200)
+
+			// Fill custom_theme_packs up to maxCustomThemePacks (32 total: 1 from plugin + 31 standalone).
+			for i := 1; i <= maxCustomThemePacks-1; i++ {
+				tid := fmt.Sprintf("fill.pack-%02d", i)
+				w := f.raw(3, "POST", "/api/admin/theme-packs", "application/zip", makeThemeZip(tid, tid))
+				webStatus(t, w, 201)
+			}
+
+			// Upgrade plugin to v2 replacing plug.v1 -> plug.v2 (total stays 32 - 1 + 1 = 32): MUST succeed and reset active appearance from obsolete plug.v1 to default.
+			pkgV2 := pkgV1
+			pkgV2.Manifest.Version = "2.0.0"
+			pkgV2.Themes = []sdk.ThemeContribution{{ID: "plug.v2", Path: "themes/v2.wstheme.zip"}}
+			arcV2 := buildPluginWithThemesArchive(t, pkgV2, filepath.Base(exe), binary, map[string][]byte{
+				"themes/v2.wstheme.zip": makeThemeZip("plug.v2", "Plug V2"),
+			})
+			webStatus(t, postPluginTestPackage(f, "/api/admin/plugin-packages/install", bytes.NewReader(arcV2), rp.Digest(arcV2), pkgV2.Manifest.Permissions), 200)
+
+			siteAfterV2 := f.call(0, "GET", "/api/site", nil)
+			webStatus(t, siteAfterV2, 200)
+			if !strings.Contains(siteAfterV2.Body.String(), `"themePack":"default"`) || !strings.Contains(siteAfterV2.Body.String(), `"plug.v2"`) || strings.Contains(siteAfterV2.Body.String(), `"plug.v1"`) {
+				t.Fatalf("expected plug.v1 retired & appearance reset to default & plug.v2 active, got %s", siteAfterV2.Body.String())
+			}
+
+			// Activate plug.v2, then uninstall plugin -> removes plug.v2 and resets appearance to default.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/appearance", map[string]any{
+				"accent": "blue", "defaultTheme": "dark", "themePack": "plug.v2",
+				"surfaceEffect": "solid", "fontPreset": "system", "fontScope": "headings", "advanced": map[string]any{},
+			}), 200)
+			webStatus(t, f.call(3, "DELETE", "/api/admin/plugin-packages/example.themeplug?keepConfig=false", nil), 200)
+			siteAfterUninstall := f.call(0, "GET", "/api/site", nil)
+			webStatus(t, siteAfterUninstall, 200)
+			if !strings.Contains(siteAfterUninstall.Body.String(), `"themePack":"default"`) || strings.Contains(siteAfterUninstall.Body.String(), `"plug.v2"`) {
+				t.Fatalf("expected plug.v2 removed & appearance reset to default after plugin uninstall, got %s", siteAfterUninstall.Body.String())
 			}
 		})
 	}

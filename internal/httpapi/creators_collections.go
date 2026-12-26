@@ -78,12 +78,28 @@ func (a *Server) publicCreatorProfile(w http.ResponseWriter, r *http.Request) {
 	out.AvatarURL = "/api/avatars/" + out.ID + ".png"
 
 	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind(
-		"SELECT COUNT(*),"+
-			"COALESCE(SUM((SELECT COUNT(*) FROM texture_likes l WHERE l.record_id=r.record_id)),0),"+
-			"COALESCE(SUM((SELECT COUNT(*) FROM wardrobe w WHERE w.record_id=r.record_id)),0) "+
-			"FROM texture_records r JOIN textures f ON f.hash=r.file_hash LEFT JOIN texture_metadata m ON m.record_id=r.record_id "+
+		"SELECT COUNT(*) "+
+			"FROM texture_records r JOIN textures f ON f.hash=r.file_hash "+
 			"WHERE r.owner_id=? AND r.deleted=FALSE AND f.deleted=FALSE AND r.is_public=TRUE AND "+approvedRecordSQL), id).
-		Scan(&out.PublicTextureCount, &out.TotalLikes, &out.TotalCollections)
+		Scan(&out.PublicTextureCount)
+	if err != nil {
+		failure(w, 503, "暂时无法读取创作者统计")
+		return
+	}
+	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind(
+		"SELECT COUNT(*) "+
+			"FROM texture_likes l JOIN texture_records r ON r.record_id=l.record_id JOIN textures f ON f.hash=r.file_hash "+
+			"WHERE r.owner_id=? AND r.deleted=FALSE AND f.deleted=FALSE AND r.is_public=TRUE AND "+approvedRecordSQL), id).
+		Scan(&out.TotalLikes)
+	if err != nil {
+		failure(w, 503, "暂时无法读取创作者统计")
+		return
+	}
+	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind(
+		"SELECT COUNT(*) "+
+			"FROM wardrobe w JOIN texture_records r ON r.record_id=w.record_id JOIN textures f ON f.hash=r.file_hash "+
+			"WHERE r.owner_id=? AND r.deleted=FALSE AND f.deleted=FALSE AND r.is_public=TRUE AND "+approvedRecordSQL), id).
+		Scan(&out.TotalCollections)
 	if err != nil {
 		failure(w, 503, "暂时无法读取创作者统计")
 		return
@@ -91,14 +107,23 @@ func (a *Server) publicCreatorProfile(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, out)
 }
 
-const collectionSelectSQL = "SELECT c.collection_id,c.slug,c.title,c.description,c.cover_record_id,COALESCE(r.file_hash,''),COALESCE(r.kind,''),COALESCE(r.model,''),c.is_featured,c.sort_order," +
-	"(SELECT COUNT(*) FROM texture_collection_items i JOIN texture_records ir ON ir.record_id=i.record_id JOIN textures f ON f.hash=ir.file_hash LEFT JOIN texture_metadata m ON m.record_id=ir.record_id WHERE i.collection_id=c.collection_id AND ir.deleted=FALSE AND f.deleted=FALSE AND ir.is_public=TRUE AND " +
+const collectionSelectSQL = "SELECT c.collection_id,c.slug,c.title,c.description,c.cover_record_id," +
+	"CASE WHEN cf.hash IS NOT NULL THEN r.file_hash ELSE '' END," +
+	"CASE WHEN cf.hash IS NOT NULL THEN r.kind ELSE '' END," +
+	"CASE WHEN cf.hash IS NOT NULL THEN r.model ELSE '' END," +
+	"c.is_featured,c.sort_order," +
+	"(SELECT COUNT(*) FROM texture_collection_items i JOIN texture_records ir ON ir.record_id=i.record_id JOIN textures f ON f.hash=ir.file_hash WHERE i.collection_id=c.collection_id AND ir.deleted=FALSE AND f.deleted=FALSE AND ir.is_public=TRUE AND " +
 	"NOT EXISTS (SELECT 1 FROM texture_metadata review_meta WHERE review_meta.record_id=ir.record_id AND review_meta.review_state<>'approved'))," +
-	"c.created_at,c.updated_at FROM texture_collections c LEFT JOIN texture_records r ON r.record_id=c.cover_record_id AND r.deleted=FALSE AND r.is_public=TRUE "
+	"c.created_at,c.updated_at FROM texture_collections c " +
+	"LEFT JOIN texture_records r ON r.record_id=c.cover_record_id AND r.deleted=FALSE AND r.is_public=TRUE AND " + approvedRecordSQL + " " +
+	"LEFT JOIN textures cf ON cf.hash=r.file_hash AND cf.deleted=FALSE "
 
 func scanCollection(row interface{ Scan(...any) error }) (collectionView, error) {
 	var v collectionView
 	err := row.Scan(&v.ID, &v.Slug, &v.Title, &v.Description, &v.CoverRecordID, &v.CoverFileHash, &v.CoverKind, &v.CoverModel, &v.IsFeatured, &v.SortOrder, &v.ItemCount, &v.CreatedAt, &v.UpdatedAt)
+	if err == nil {
+		v.CoverRecordID = strings.TrimSpace(v.CoverRecordID)
+	}
 	return v, err
 }
 
@@ -299,6 +324,7 @@ func (a *Server) adminAddCollectionItem(w http.ResponseWriter, r *http.Request) 
 		failure(w, 503, "暂时无法读取合集")
 		return
 	}
+	coverID = strings.TrimSpace(coverID)
 	rids, status, msg := validateCollectionRecordIDs(tx, r, a.s.Bind, []string{rid})
 	if status != 0 || len(rids) == 0 {
 		if status == 0 {
@@ -468,7 +494,12 @@ func (a *Server) adminCreateCollection(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法创建合集")
 		return
 	}
-	respond(w, 201, collectionView{ID: id, Slug: slug, Title: title, Description: desc, CoverRecordID: coverID, IsFeatured: body.IsFeatured, SortOrder: body.SortOrder, ItemCount: int64(len(rids)), CreatedAt: now, UpdatedAt: now})
+	col, err := scanCollection(a.s.DB.QueryRowContext(r.Context(), a.s.Bind(collectionSelectSQL+" WHERE c.collection_id=?"), id))
+	if err != nil {
+		failure(w, 503, "暂时无法读取合集")
+		return
+	}
+	respond(w, 201, col)
 }
 
 func (a *Server) adminUpdateCollection(w http.ResponseWriter, r *http.Request) {
@@ -501,9 +532,8 @@ func (a *Server) adminUpdateCollection(w http.ResponseWriter, r *http.Request) {
 	var slug, title, desc, coverID string
 	var featured bool
 	var sortOrder int
-	var createdAt int64
-	err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT slug,title,description,cover_record_id,is_featured,sort_order,created_at FROM texture_collections WHERE collection_id=? FOR UPDATE"), id).
-		Scan(&slug, &title, &desc, &coverID, &featured, &sortOrder, &createdAt)
+	err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT slug,title,description,cover_record_id,is_featured,sort_order FROM texture_collections WHERE collection_id=? FOR UPDATE"), id).
+		Scan(&slug, &title, &desc, &coverID, &featured, &sortOrder)
 	if errors.Is(err, sql.ErrNoRows) {
 		failure(w, 404, "合集不存在")
 		return
@@ -512,6 +542,7 @@ func (a *Server) adminUpdateCollection(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法读取合集")
 		return
 	}
+	coverID = strings.TrimSpace(coverID)
 	oldTitle := title
 	if body.Slug != nil {
 		next := strings.ToLower(strings.TrimSpace(*body.Slug))
@@ -599,7 +630,12 @@ func (a *Server) adminUpdateCollection(w http.ResponseWriter, r *http.Request) {
 		failure(w, 503, "暂时无法更新合集")
 		return
 	}
-	respond(w, 200, collectionView{ID: id, Slug: slug, Title: title, Description: desc, CoverRecordID: coverID, IsFeatured: featured, SortOrder: sortOrder, CreatedAt: createdAt, UpdatedAt: now})
+	col, err := scanCollection(a.s.DB.QueryRowContext(r.Context(), a.s.Bind(collectionSelectSQL+" WHERE c.collection_id=?"), id))
+	if err != nil {
+		failure(w, 503, "暂时无法读取合集")
+		return
+	}
+	respond(w, 200, col)
 }
 
 func (a *Server) adminDeleteCollection(w http.ResponseWriter, r *http.Request) {

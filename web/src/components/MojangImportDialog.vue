@@ -137,9 +137,44 @@ async function doImport() {
       }),
     })
     if (res.status === 401) { emit('expired'); return }
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) { error.value = data.error || '导入失败，请稍后重试'; return }
-    toast(t('正版材质已导入。'))
+    const data = await res.json().catch(() => ({})) as {
+      error?: string
+      code?: string
+      appliedCharacterId?: string
+      application?: {
+        requested?: boolean
+        applied?: boolean
+        characterId?: string
+        reason?: string
+      }
+    }
+    if (!res.ok) {
+      error.value = data.code === 'texture_account_capacity'
+        ? '已达到当前账号的材质存储上限，请先清理不需要的旧材质后再上传。'
+        : data.code === 'texture_site_capacity'
+          ? '站点材质存储空间已满，请联系管理员扩容或清理。'
+          : (data.error || '导入失败，请稍后重试')
+      return
+    }
+    const requestedApply = Boolean(applyCharacterId.value)
+    const app = data.application
+    const applied = app
+      ? Boolean(app.applied)
+      : Boolean(data.appliedCharacterId && data.appliedCharacterId !== '0')
+    const reason = app?.reason || (!applied && requestedApply && props.reviewUploads ? 'review_pending' : '')
+    if (app?.requested ?? requestedApply) {
+      if (applied) {
+        toast(t('正版材质已导入并穿戴到所选角色。'))
+      } else if (reason === 'review_pending') {
+        toast(t('正版材质已导入，因站点开启上传审核，审核通过后方可穿戴。'))
+      } else if (reason === 'character_not_found') {
+        toast(t('正版材质已导入，但所选角色不存在或已删除，未能自动穿戴。'))
+      } else {
+        toast(t('正版材质已导入，但自动穿戴到角色失败，请稍后在角色管理中手动穿戴。'))
+      }
+    } else {
+      toast(t('正版材质已导入。'))
+    }
     emit('imported')
     emit('close')
   } catch {

@@ -2443,4 +2443,9 @@ export const english: Record<string, string> = {
   "剩余次数": "Remaining uses",
   "合集标识": "Collection slug",
   "版本": "Version",
+  "主导航": "Primary navigation",
+  "正版材质已导入并穿戴到所选角色。": "Official textures imported and applied to the selected character.",
+  "正版材质已导入，因站点开启上传审核，审核通过后方可穿戴。": "Official textures imported. Because upload review is enabled, they can be applied after approval.",
+  "正版材质已导入，但所选角色不存在或已删除，未能自动穿戴。": "Official textures imported, but the selected character was not found so they were not applied.",
+  "正版材质已导入，但自动穿戴到角色失败，请稍后在角色管理中手动穿戴。": "Official textures imported, but applying them to the character failed. You can apply them manually in character management.",
 }

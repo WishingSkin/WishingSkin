@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -38,6 +39,13 @@ type mojangLookupData struct {
 	SkinBytes  []byte
 	HasCape    bool
 	CapeBytes  []byte
+}
+
+type mojangApplyResult struct {
+	Requested   bool   `json:"requested"`
+	Applied     bool   `json:"applied"`
+	CharacterID string `json:"characterId"`
+	Reason      string `json:"reason"`
 }
 
 var (
@@ -146,7 +154,7 @@ func (a *Server) fetchMojangPNG(ctx context.Context, rawURL string, ep mojangImp
 		return nil, errMojangUpstream
 	}
 	decoded, _, err := textureimport.DecodePNG(bytes.NewReader(raw))
-	if err != nil && !errors.Is(err, textureimport.ErrDimensions) {
+	if err != nil {
 		return nil, errMojangUpstream
 	}
 	return decoded, nil
@@ -322,6 +330,16 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 		failure(w, 400, "请至少选择导入皮肤或披风")
 		return
 	}
+	skinName := strings.TrimSpace(body.SkinName)
+	capeName := strings.TrimSpace(body.CapeName)
+	if body.ImportSkin && utf8.RuneCountInString(skinName) > 255 {
+		failure(w, 400, "材质名称不能超过 255 个字符")
+		return
+	}
+	if body.ImportCape && utf8.RuneCountInString(capeName) > 255 {
+		failure(w, 400, "材质名称不能超过 255 个字符")
+		return
+	}
 	if body.ExpectedCost != nil && (*body.ExpectedCost < 0 || *body.ExpectedCost > 1_000_000_000) {
 		failure(w, 400, "费用确认值无效")
 		return
@@ -362,9 +380,10 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var importedSkin, importedCape *textureRecord
+	inputs := make([]textureUploadInput, 0, 2)
+	skinIdx, capeIdx := -1, -1
 	if body.ImportSkin {
-		name := strings.TrimSpace(body.SkinName)
+		name := skinName
 		if name == "" {
 			name = data.Name + " 皮肤"
 		}
@@ -372,7 +391,8 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 			failure(w, 400, "材质名称不能超过 255 个字符")
 			return
 		}
-		rec, status, errInfo := a.createTextureRecordInternal(r, u.ID, token, textureUploadInput{
+		skinIdx = len(inputs)
+		inputs = append(inputs, textureUploadInput{
 			Kind:         "skin",
 			Model:        data.SkinModel,
 			Name:         name,
@@ -381,18 +401,9 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 			ExpectedCost: body.ExpectedCost,
 			RawFile:      data.SkinBytes,
 		})
-		if status != 0 {
-			if errInfo.pointsChanged {
-				respond(w, status, map[string]any{"error": errInfo.message, "pointsRulesChanged": true})
-			} else {
-				failure(w, status, errInfo.message)
-			}
-			return
-		}
-		importedSkin = &rec
 	}
 	if body.ImportCape {
-		name := strings.TrimSpace(body.CapeName)
+		name := capeName
 		if name == "" {
 			name = data.Name + " 披风"
 		}
@@ -400,7 +411,8 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 			failure(w, 400, "材质名称不能超过 255 个字符")
 			return
 		}
-		rec, status, errInfo := a.createTextureRecordInternal(r, u.ID, token, textureUploadInput{
+		capeIdx = len(inputs)
+		inputs = append(inputs, textureUploadInput{
 			Kind:         "cape",
 			Model:        "default",
 			Name:         name,
@@ -409,42 +421,67 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 			ExpectedCost: body.ExpectedCost,
 			RawFile:      data.CapeBytes,
 		})
-		if status != 0 {
-			if errInfo.pointsChanged {
-				respond(w, status, map[string]any{"error": errInfo.message, "pointsRulesChanged": true})
-			} else {
-				failure(w, status, errInfo.message)
-			}
-			return
-		}
+	}
+
+	records, status, errInfo := a.createTextureRecordsBatchInternal(r, u.ID, token, inputs)
+	if status != 0 {
+		writeTextureUploadError(w, status, errInfo)
+		return
+	}
+	var importedSkin, importedCape *textureRecord
+	if skinIdx >= 0 {
+		rec := records[skinIdx]
+		importedSkin = &rec
+	}
+	if capeIdx >= 0 {
+		rec := records[capeIdx]
 		importedCape = &rec
 	}
 
 	var appliedCharID int64
+	application := mojangApplyResult{
+		Requested:   applyCharID > 0,
+		Applied:     false,
+		CharacterID: "",
+		Reason:      "not_requested",
+	}
 	if applyCharID > 0 {
+		application.CharacterID = strconv.FormatInt(applyCharID, 10)
+		canApplySkin := importedSkin != nil && importedSkin.ReviewState == "approved"
+		canApplyCape := importedCape != nil && importedCape.ReviewState == "approved"
 		tx, err := a.s.DB.BeginTx(r.Context(), nil)
-		if err == nil {
+		if err != nil {
+			slog.Error("mojang import auto-apply begin tx failed", "userId", u.ID, "characterId", applyCharID, "err", err)
+			application.Reason = "error"
+		} else {
 			defer tx.Rollback()
 			var existingID int64
 			err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT id FROM characters WHERE id=? AND user_id=? FOR UPDATE"), applyCharID, u.ID).Scan(&existingID)
-			if errors.Is(err, sql.ErrNoRows) {
-				err = nil
-			} else if err == nil {
-				updated := false
-				if importedSkin != nil && importedSkin.ReviewState == "approved" {
-					if _, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE characters SET skin_hash=?,model=? WHERE id=? AND user_id=?"), importedSkin.FileHash, importedSkin.Model, applyCharID, u.ID); err == nil {
-						updated = true
-					}
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				application.Reason = "character_not_found"
+			case err != nil:
+				slog.Error("mojang import auto-apply lookup character failed", "userId", u.ID, "characterId", applyCharID, "err", err)
+				application.Reason = "error"
+			case !canApplySkin && !canApplyCape:
+				application.Reason = "review_pending"
+			default:
+				if canApplySkin {
+					_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE characters SET skin_hash=?,model=? WHERE id=? AND user_id=?"), importedSkin.FileHash, importedSkin.Model, applyCharID, u.ID)
 				}
-				if err == nil && importedCape != nil && importedCape.ReviewState == "approved" {
-					if _, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE characters SET cape_hash=? WHERE id=? AND user_id=?"), importedCape.FileHash, applyCharID, u.ID); err == nil {
-						updated = true
-					}
+				if err == nil && canApplyCape {
+					_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE characters SET cape_hash=? WHERE id=? AND user_id=?"), importedCape.FileHash, applyCharID, u.ID)
 				}
-				if err == nil && updated {
-					if err = tx.Commit(); err == nil {
-						appliedCharID = applyCharID
-					}
+				if err != nil {
+					slog.Error("mojang import auto-apply update character failed", "userId", u.ID, "characterId", applyCharID, "err", err)
+					application.Reason = "error"
+				} else if err = tx.Commit(); err != nil {
+					slog.Error("mojang import auto-apply commit failed", "userId", u.ID, "characterId", applyCharID, "err", err)
+					application.Reason = "error"
+				} else {
+					appliedCharID = applyCharID
+					application.Applied = true
+					application.Reason = "applied"
 				}
 			}
 		}
@@ -454,6 +491,7 @@ func (a *Server) importMojangPlayerTextures(w http.ResponseWriter, r *http.Reque
 		"importedSkin":       importedSkin,
 		"importedCape":       importedCape,
 		"appliedCharacterId": strconv.FormatInt(appliedCharID, 10),
+		"application":        application,
 	})
 }
 

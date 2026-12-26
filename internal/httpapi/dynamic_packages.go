@@ -305,6 +305,74 @@ func (a *Server) activatePackage(ctx context.Context, data []byte, grants []stri
 	if err = a.applyPluginMigrations(ctx, id, steps); err != nil {
 		return errors.Join(errPluginUpgradePending, err)
 	}
+	if tx, tErr := a.s.DB.BeginTx(ctx, nil); tErr != nil {
+		return errors.Join(errPluginUpgradePending, tErr)
+	} else {
+		defer tx.Rollback()
+		keepSet := make(map[string]bool, len(bundledThemes))
+		for _, bt := range bundledThemes {
+			keepSet[bt.manifest.ID] = true
+		}
+		rows, qErr := tx.QueryContext(ctx, a.s.Bind("SELECT pack_id FROM custom_theme_packs WHERE source_plugin_id=? FOR UPDATE"), id)
+		if qErr != nil {
+			return errors.Join(errPluginUpgradePending, qErr)
+		}
+		var obsoleteIDs []string
+		for rows.Next() {
+			var pid string
+			if sErr := rows.Scan(&pid); sErr != nil {
+				rows.Close()
+				return errors.Join(errPluginUpgradePending, sErr)
+			}
+			if !keepSet[pid] {
+				obsoleteIDs = append(obsoleteIDs, pid)
+			}
+		}
+		if rErr := rows.Err(); rErr != nil {
+			rows.Close()
+			return errors.Join(errPluginUpgradePending, rErr)
+		}
+		rows.Close()
+
+		seenNew := make(map[string]bool, len(bundledThemes))
+		newCount := 0
+		for _, bt := range bundledThemes {
+			if seenNew[bt.manifest.ID] {
+				continue
+			}
+			seenNew[bt.manifest.ID] = true
+			var existingOwner string
+			oErr := tx.QueryRowContext(ctx, a.s.Bind("SELECT source_plugin_id FROM custom_theme_packs WHERE pack_id=? FOR UPDATE"), bt.manifest.ID).Scan(&existingOwner)
+			if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+				return errors.Join(errPluginUpgradePending, oErr)
+			}
+			if oErr == nil {
+				if existingOwner != id {
+					return errors.Join(errPluginUpgradePending, errors.New("主题 ID 已被其他来源占用"))
+				}
+			} else {
+				newCount++
+			}
+		}
+		var totalCount int
+		if cErr := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM custom_theme_packs").Scan(&totalCount); cErr != nil {
+			return errors.Join(errPluginUpgradePending, cErr)
+		}
+		if totalCount-len(obsoleteIDs)+newCount > maxCustomThemePacks {
+			return errors.Join(errPluginUpgradePending, errors.New("自定义主题包数量已达上限（32 个）"))
+		}
+		if err = a.removeThemePacksAndResetAppearanceTx(ctx, tx, obsoleteIDs); err != nil {
+			return errors.Join(errPluginUpgradePending, err)
+		}
+		for _, bt := range bundledThemes {
+			if err = a.upsertThemePackTx(ctx, tx, bt.manifest, bt.assets, bt.assetsVer, id); err != nil {
+				return errors.Join(errPluginUpgradePending, err)
+			}
+		}
+		if err = tx.Commit(); err != nil {
+			return errors.Join(errPluginUpgradePending, err)
+		}
+	}
 	if err = a.dynamic.Activate(item); err != nil {
 		return errors.Join(errPluginUpgradePending, err)
 	}
@@ -313,35 +381,6 @@ func (a *Server) activatePackage(ctx context.Context, data []byte, grants []stri
 		return errors.Join(errPluginUpgradePending, err)
 	}
 	a.registerDynamicContributions(item)
-	if tx, tErr := a.s.DB.BeginTx(ctx, nil); tErr != nil {
-		return errors.Join(errPluginUpgradePending, tErr)
-	} else {
-		defer tx.Rollback()
-		keep := make([]string, 0, len(bundledThemes))
-		for _, bt := range bundledThemes {
-			if err = a.upsertThemePackTx(ctx, tx, bt.manifest, bt.assets, bt.assetsVer, id); err != nil {
-				return errors.Join(errPluginUpgradePending, err)
-			}
-			keep = append(keep, bt.manifest.ID)
-		}
-		if len(keep) == 0 {
-			_, err = tx.ExecContext(ctx, a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=?"), id)
-		} else {
-			ph := strings.Repeat("?,", len(keep)-1) + "?"
-			args := make([]any, 0, len(keep)+1)
-			args = append(args, id)
-			for _, k := range keep {
-				args = append(args, k)
-			}
-			_, err = tx.ExecContext(ctx, a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=? AND pack_id NOT IN ("+ph+")"), args...)
-		}
-		if err != nil {
-			return errors.Join(errPluginUpgradePending, err)
-		}
-		if err = tx.Commit(); err != nil {
-			return errors.Join(errPluginUpgradePending, err)
-		}
-	}
 	if err = a.saveDynamicCheckpoint(ctx, pkg, state.PreviousEnabled, dynamicCheckpoint{Digest: item.Digest}); err != nil {
 		return errors.Join(errPluginUpgradePending, err)
 	}
@@ -539,34 +578,27 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil {
 		var rows *sql.Rows
-		rows, err = tx.QueryContext(r.Context(), a.s.Bind("SELECT pack_id FROM custom_theme_packs WHERE source_plugin_id=?"), id)
+		rows, err = tx.QueryContext(r.Context(), a.s.Bind("SELECT pack_id FROM custom_theme_packs WHERE source_plugin_id=? FOR UPDATE"), id)
 		if err == nil {
 			var removedIDs []string
 			for rows.Next() {
 				var pid string
-				if rows.Scan(&pid) == nil {
-					removedIDs = append(removedIDs, pid)
+				if err = rows.Scan(&pid); err != nil {
+					break
 				}
+				removedIDs = append(removedIDs, pid)
+			}
+			if err == nil {
+				err = rows.Err()
 			}
 			rows.Close()
-			if len(removedIDs) > 0 {
-				var rawApp string
-				if tx.QueryRowContext(r.Context(), "SELECT value FROM settings WHERE setting_key='site_appearance'").Scan(&rawApp) == nil {
-					var currentApp appearance
-					if json.Unmarshal([]byte(rawApp), &currentApp) == nil && slices.Contains(removedIDs, currentApp.ThemePack) {
-						currentApp.ThemePack = "default"
-						_ = a.putSetting(r.Context(), tx, "site_appearance", currentApp)
-					}
-				}
-				_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM custom_theme_packs WHERE source_plugin_id=?"), id)
+			if err == nil && len(removedIDs) > 0 {
+				err = a.removeThemePacksAndResetAppearanceTx(r.Context(), tx, removedIDs)
 			}
 		}
 	}
 	if err == nil {
 		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "plugin.uninstall", "plugin", id, store.AdminChange{Field: "keepConfig", After: strconv.FormatBool(keepConfig)})
-	}
-	if err == nil {
-		err = tx.Commit()
 	}
 	if err != nil {
 		failure(w, 503, "操作失败")
@@ -575,6 +607,11 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 	a.cancelCommunityTasks(id)
 	a.hostAuth.rotate(id)
 	if err := a.dynamic.Uninstall(id); err != nil {
+		failure(w, 503, "操作失败")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		_ = a.dynamic.Activate(item)
 		failure(w, 503, "操作失败")
 		return
 	}
