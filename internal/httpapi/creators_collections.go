@@ -74,7 +74,7 @@ func (a *Server) publicCreatorProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out.ID = strconv.FormatInt(id, 10)
-	out.AvatarURL = "/avatars/" + out.ID + ".png"
+	out.AvatarURL = "/api/avatars/" + out.ID + ".png"
 
 	err = a.s.DB.QueryRowContext(r.Context(), a.s.Bind(
 		"SELECT COUNT(*),"+

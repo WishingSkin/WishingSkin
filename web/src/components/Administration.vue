@@ -84,6 +84,13 @@ const manageDirty = computed(() => !!managedUser.value && (
   manageEmail.value.trim() !== manageInitEmail.value ||
   managePassword.value !== ''
 ))
+const bulkDirty = computed(() => Boolean(bulkModal.value && (
+  bulkDelta.value !== 0 ||
+  bulkReason.value.trim() !== '' ||
+  bulkTitle.value.trim() !== '' ||
+  bulkBody.value.trim() !== '' ||
+  bulkLink.value.trim() !== ''
+)))
 const confirmButton = ref<HTMLButtonElement | null>(null)
 const pendingLabel = computed(() => pending.value ? actionLabel(pending.value.field, pending.value.value) : '')
 const actionNames = Object.fromEntries(Object.entries(eventLabels.actions).map(([key, labels]) => [key, labels['zh-CN']]))
@@ -318,7 +325,7 @@ async function loadOverview() {
 function formatBackupDate(value?: string) {
   if (!value) return ''
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-CN')
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value === 'en' ? 'en-US' : locale.value === 'zh-TW' ? 'zh-TW' : 'zh-CN')
 }
 onMounted(() => { void loadOverview() })
 watch(tab, value => { if (value === 'users') void loadUsers(); if (value === 'events') void loadEvents() }, { immediate: true })
@@ -380,7 +387,7 @@ watch(tab, value => { if (value === 'users') void loadUsers(); if (value === 'ev
         <button v-if="selectedUserIds.length" type="button" class="secondary-button" :disabled="saving" @click="bulkModal = 'adjust_points'">{{ t('批量调分') }}</button>
         <button v-if="selectedUserIds.length" type="button" class="secondary-button" :disabled="saving" @click="bulkModal = 'notify'">{{ t('批量发通知') }}</button>
       </div>
-      <AppModal v-if="bulkModal" :title="t(bulkModal === 'adjust_points' ? '批量调分' : '批量发通知')" :busy="saving" @close="bulkModal = null">
+      <AppModal v-if="bulkModal" :title="t(bulkModal === 'adjust_points' ? '批量调分' : '批量发通知')" :busy="saving" :confirm-close="bulkDirty ? dirtyModalConfirm : false" @close="bulkModal = null">
         <form class="admin-manage-section" @submit.prevent="submitBulkUsers">
           <p class="password-rule">{{ t('已选 {count} 项', { count: selectedUserIds.length }) }}</p>
           <template v-if="bulkModal === 'adjust_points'">
@@ -392,9 +399,9 @@ watch(tab, value => { if (value === 'users') void loadUsers(); if (value === 'ev
             <label class="binding-field"><span>{{ t('通知正文') }}</span><textarea v-model="bulkBody" rows="3" maxlength="400" required :disabled="saving"></textarea></label>
             <label class="binding-field"><span>{{ t('跳转链接（可选）') }}</span><input v-model="bulkLink" maxlength="200" placeholder="/collections" :disabled="saving" /></label>
           </template>
-          <div class="admin-actions">
-            <button type="submit" class="primary-button" :disabled="saving">{{ t('执行批量操作') }}</button>
+          <div class="modal-actions">
             <button type="button" class="secondary-button" :disabled="saving" @click="bulkModal = null">{{ t('取消') }}</button>
+            <button type="submit" class="primary-button" :disabled="saving">{{ t('执行批量操作') }}</button>
           </div>
         </form>
       </AppModal>

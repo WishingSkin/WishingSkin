@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingSkeleton from './LoadingSkeleton.vue'
-import { feedbackRef, toast } from '../feedback'
+import { confirmAction, feedbackRef, toast } from '../feedback'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import { t } from '../i18n'
@@ -28,6 +28,8 @@ const error = feedbackRef('error')
 const pending = ref<{ item: TextureRecord; state: 'approved' | 'rejected' }>()
 const reason = ref('')
 const selectedIds = ref<string[]>([])
+const bulkRejectOpen = ref(false)
+const bulkReason = ref('')
 const allSelected = computed(() => items.value.length > 0 && items.value.every(i => selectedIds.value.includes(i.id)))
 function toggleSelectAll() {
   if (allSelected.value) selectedIds.value = []
@@ -37,7 +39,21 @@ function toggleSelect(id: string) {
   if (selectedIds.value.includes(id)) selectedIds.value = selectedIds.value.filter(x => x !== id)
   else selectedIds.value = [...selectedIds.value, id]
 }
-async function bulkReview(next: 'approved' | 'rejected') {
+async function requestBulkReview(next: 'approved' | 'rejected') {
+  if (!selectedIds.value.length || busy.value) return
+  if (next === 'rejected') {
+    bulkReason.value = ''
+    bulkRejectOpen.value = true
+    return
+  }
+  const ok = await confirmAction({
+    title: t('批量通过'),
+    message: t('确认批量通过选中的 {count} 份材质？', { count: selectedIds.value.length }),
+    danger: false,
+  })
+  if (ok) await executeBulkReview('approved', '')
+}
+async function executeBulkReview(next: 'approved' | 'rejected', note: string) {
   if (!selectedIds.value.length || busy.value) return
   busy.value = true; error.value = ''
   try {
@@ -45,12 +61,14 @@ async function bulkReview(next: 'approved' | 'rejected') {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.csrfToken },
-      body: JSON.stringify({ ids: selectedIds.value, state: next, reason: '' }),
+      body: JSON.stringify({ ids: selectedIds.value, state: next, reason: note.trim() }),
     })
     if (r.status === 401) { emit('expired'); return }
     const d = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(d.error || '批量审核失败')
     selectedIds.value = []
+    bulkRejectOpen.value = false
+    bulkReason.value = ''
     toast(t('批量审核完成'))
     await load()
   } catch (e) {
@@ -225,8 +243,8 @@ onBeforeUnmount(() => { request?.abort(); lifetime.abort() })
       <div class="bulk-toolbar">
         <label class="visibility-choice"><input type="checkbox" :checked="allSelected" :disabled="busy" @change="toggleSelectAll" /><span>{{ t('全选本页') }}</span></label>
         <span v-if="selectedIds.length">{{ t('已选 {count} 项', { count: selectedIds.length }) }}</span>
-        <button v-if="selectedIds.length" type="button" class="secondary-button" :disabled="busy" @click="bulkReview('approved')">{{ t('批量通过') }}</button>
-        <button v-if="selectedIds.length" type="button" class="danger-button" :disabled="busy" @click="bulkReview('rejected')">{{ t('批量拒绝') }}</button>
+        <button v-if="selectedIds.length" type="button" class="secondary-button" :disabled="busy" @click="requestBulkReview('approved')">{{ t('批量通过') }}</button>
+        <button v-if="selectedIds.length" type="button" class="danger-button" :disabled="busy" @click="requestBulkReview('rejected')">{{ t('批量拒绝') }}</button>
       </div>
       <article v-for="item in items" :key="item.id" class="review-card">
         <input type="checkbox" class="bulk-row-check" :checked="selectedIds.includes(item.id)" :disabled="busy" :aria-label="item.name" @change="toggleSelect(item.id)" />
@@ -256,6 +274,16 @@ onBeforeUnmount(() => { request?.abort(); lifetime.abort() })
       <div class="modal-actions">
         <button type="button" class="secondary-button" :disabled="busy" @click="pending = undefined">{{ t('取消') }}</button>
         <button :class="pending.state === 'approved' ? 'primary-button' : 'danger-button'" :disabled="busy">{{ t('确认') }}</button>
+      </div>
+    </form>
+  </AppModal>
+  <AppModal v-if="bulkRejectOpen" :title="t('批量拒绝')" :busy="busy" :confirm-close="bulkReason.trim() ? dirtyModalConfirm : false" @close="bulkRejectOpen = false">
+    <form @submit.prevent="executeBulkReview('rejected', bulkReason)">
+      <p>{{ t('确认批量拒绝选中的 {count} 份材质？', { count: selectedIds.length }) }}</p>
+      <label class="binding-field"><span>{{ t('审核备注（可选）') }}</span><textarea v-model="bulkReason" maxlength="200" rows="3" :disabled="busy" /></label>
+      <div class="modal-actions">
+        <button type="button" class="secondary-button" :disabled="busy" @click="bulkRejectOpen = false">{{ t('取消') }}</button>
+        <button type="submit" class="danger-button" :disabled="busy">{{ t('确认拒绝') }}</button>
       </div>
     </form>
   </AppModal>

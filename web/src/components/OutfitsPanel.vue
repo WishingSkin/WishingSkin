@@ -4,6 +4,7 @@ import AppModal from './AppModal.vue'
 import ModelThumbnail from './ModelThumbnail.vue'
 import { confirmAction, feedbackRef, toast } from '../feedback'
 import { t } from '../i18n'
+import { dirtyModalConfirm } from '../unsavedGuard'
 import type { LibraryRecord, TextureRecord } from '../textureTypes'
 
 interface OutfitItem {
@@ -41,7 +42,10 @@ const draftName = ref('')
 const draftSkinId = ref('')
 const draftSkinModel = ref('')
 const draftCapeId = ref('')
+const editInit = ref('')
 const clearUnset = ref(false)
+const outfitSnapshot = () => JSON.stringify([draftName.value.trim(), draftSkinId.value, draftSkinModel.value, draftCapeId.value])
+const outfitDirty = computed(() => editing.value && outfitSnapshot() !== editInit.value)
 
 const skinOptions = computed(() => {
   const seen = new Set<string>()
@@ -98,6 +102,7 @@ function openCreate(prefillCurrent = false) {
     }
     if (matchedCape) draftCapeId.value = matchedCape.id
   }
+  editInit.value = outfitSnapshot()
   editing.value = true
 }
 
@@ -107,6 +112,7 @@ function openEdit(item: OutfitItem) {
   draftSkinId.value = item.skinRecordId
   draftSkinModel.value = item.skinModel
   draftCapeId.value = item.capeRecordId
+  editInit.value = outfitSnapshot()
   editing.value = true
 }
 
@@ -152,6 +158,7 @@ async function remove(item: OutfitItem) {
     })
     if (res.status === 401) { emit('expired'); return }
     if (!res.ok) { error.value = '暂时无法删除装扮套装'; return }
+    toast(t('装扮套装已删除。'))
     await load()
   } finally {
     busy.value = false
@@ -224,7 +231,7 @@ onMounted(() => { void load() })
       </div>
     </template>
 
-    <AppModal v-if="editing" :title="t(editId ? '编辑套装' : '新建套装')" :busy="busy" @close="editing = false">
+    <AppModal v-if="editing" :title="t(editId ? '编辑套装' : '新建套装')" :busy="busy" :confirm-close="outfitDirty ? dirtyModalConfirm : false" @close="editing = false">
       <form class="outfit-form" @submit.prevent="save">
         <label class="binding-field"><span>{{ t('套装名称') }}</span><input v-model="draftName" maxlength="80" required :disabled="busy" /></label>
         <label class="binding-field">
@@ -249,9 +256,9 @@ onMounted(() => { void load() })
             <option v-for="c in capeOptions" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
         </label>
-        <div class="admin-actions">
-          <button type="submit" class="primary-button" :disabled="busy || !draftName.trim() || (!draftSkinId && !draftCapeId)">{{ t('保存套装') }}</button>
+        <div class="modal-actions">
           <button type="button" class="secondary-button" :disabled="busy" @click="editing = false">{{ t('取消') }}</button>
+          <button type="submit" class="primary-button" :disabled="busy || !draftName.trim() || (!draftSkinId && !draftCapeId)">{{ t('保存套装') }}</button>
         </div>
       </form>
     </AppModal>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import CopyButton from './CopyButton.vue'
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import ModelThumbnail from './ModelThumbnail.vue'
 import { locale, t } from '../i18n'
@@ -25,18 +26,28 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const error = ref('')
+const notFound = ref(false)
+const shareUrl = computed(() => typeof window !== 'undefined' ? window.location.href : '')
 
 async function loadAll() {
   if (!props.creatorId) return
   loading.value = true
   error.value = ''
+  notFound.value = false
   try {
     const [pRes, lRes] = await Promise.all([
       fetch(`/api/creators/${encodeURIComponent(props.creatorId)}`, { credentials: 'same-origin' }),
       fetch(`/api/library?owner=${encodeURIComponent(props.creatorId)}&sort=newest&page=${page.value}&pageSize=24`, { credentials: 'same-origin' }),
     ])
-    if (!pRes.ok) {
+    if (pRes.status === 404) {
       error.value = '创作者不存在'
+      notFound.value = true
+      creator.value = null
+      textures.value = []
+      return
+    }
+    if (!pRes.ok) {
+      error.value = '暂时无法读取创作者主页'
       creator.value = null
       textures.value = []
       return
@@ -69,13 +80,19 @@ function formatJoined(ts: number) {
   <section class="creator-layout">
     <div class="page-heading">
       <div><h1>{{ t('创作者主页') }}</h1></div>
-      <button type="button" class="secondary-button" @click="emit('navigate', '/library')">{{ t('公开库') }}</button>
+      <div class="page-heading-actions">
+        <CopyButton v-if="creator" :text="shareUrl" variant="text" :label="t('复制链接')" />
+        <button type="button" class="secondary-button" @click="emit('navigate', '/library')">{{ t('公开库') }}</button>
+      </div>
     </div>
     <LoadingSkeleton v-if="loading" layout="cards" :count="6" />
-    <div v-else-if="error || !creator" class="empty-state panel" role="alert"><p>{{ t(error || '创作者不存在') }}</p></div>
+    <div v-else-if="error || !creator" class="empty-state panel" role="alert">
+      <p>{{ t(error || '创作者不存在') }}</p>
+      <button v-if="!notFound" type="button" class="secondary-button" @click="loadAll">{{ t('重新加载') }}</button>
+    </div>
     <template v-else>
       <div class="panel creator-hero">
-        <img class="user-avatar large" :src="creator.avatarUrl" alt="" width="64" height="64" />
+        <img class="user-avatar large pixelated-img" :src="creator.avatarUrl" alt="" width="64" height="64" />
         <div class="creator-hero-copy">
           <h2>{{ creator.nickname || `#${creator.id}` }}</h2>
           <p v-if="creator.joinedAt">{{ t('加入时间') }}：{{ formatJoined(creator.joinedAt) }}</p>

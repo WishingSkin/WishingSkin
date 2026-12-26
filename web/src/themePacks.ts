@@ -340,9 +340,9 @@ const legacyThemePacks: Readonly<Partial<Record<string, ThemePack>>> = {
 }
 
 export const layoutPresets = [
-  { value: 'default', label: '默认双幕布局', description: '经典宽屏英雄区与群系地上/地下双幕滚动体验' },
-  { value: 'mc_official_portal', label: 'MC 官网风门户布局', description: '深炭/翡翠绿硬朗像素卡片与顶部强调横幅门户' },
-  { value: 'gallery_first', label: '材质画廊优先布局', description: '紧凑页头并置顶精选与热门材质橱窗，适合展示型社区' },
+  { value: 'default', label: '标准居中布局', description: '经典垂直居中节奏，按「首页内容」区块顺序自然排布' },
+  { value: 'mc_official_portal', label: '宽屏门户布局', description: '配色始终跟随当前主题，大屏下首屏左文右操作与紧凑特性卡片' },
+  { value: 'gallery_first', label: '画廊聚焦布局', description: '紧凑首屏标题条，并将热门材质橱窗紧贴置顶展示' },
 ] as const
 
 export type LayoutPreset = typeof layoutPresets[number]['value']

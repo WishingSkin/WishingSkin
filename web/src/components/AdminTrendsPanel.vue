@@ -16,17 +16,24 @@ const days = ref<7 | 14 | 30>(30)
 const buckets = ref<TrendBucket[]>([])
 const summary = ref<TrendBucket>({ day: '', newUsers: 0, newTextures: 0, activeAuths: 0, pointsEarned: 0, pointsSpent: 0 })
 const loading = ref(false)
+const error = ref('')
 
 async function load(nextDays = days.value) {
   days.value = nextDays
   loading.value = true
+  error.value = ''
   try {
     const res = await fetch(`/api/admin/trends?days=${nextDays}`, { credentials: 'same-origin' })
     if (res.status === 401) { emit('expired'); return }
-    if (!res.ok) return
+    if (!res.ok) {
+      error.value = '暂时无法读取运营趋势'
+      return
+    }
     const data = await res.json() as { buckets: TrendBucket[]; summary: TrendBucket }
     buckets.value = data.buckets || []
     if (data.summary) summary.value = data.summary
+  } catch {
+    error.value = '暂时无法读取运营趋势'
   } finally {
     loading.value = false
   }
@@ -50,13 +57,17 @@ onMounted(() => { void load(30) })
   <section class="panel admin-trends-panel" :aria-label="t('运营趋势')">
     <div class="panel-title">
       <h2>{{ t('运营趋势') }}</h2>
-      <div class="settings-tabs">
+      <div class="trend-range-tabs">
         <button v-for="d in ([7, 14, 30] as const)" :key="d" type="button" class="secondary-button" :class="{ active: days === d }" :disabled="loading" @click="load(d)">
           {{ t(d === 7 ? '近 7 天' : d === 14 ? '近 14 天' : '近 30 天') }}
         </button>
       </div>
     </div>
-    <div class="admin-trends-grid">
+    <div v-if="error" class="trend-error-row" role="alert">
+      <p class="form-error">{{ t(error) }}</p>
+      <button type="button" class="secondary-button" :disabled="loading" @click="load(days)">{{ t('重新加载') }}</button>
+    </div>
+    <div v-else class="admin-trends-grid">
       <div v-for="c in charts" :key="c.key" class="admin-trend-card">
         <div class="admin-trend-head">
           <span>{{ t(c.label) }}</span>

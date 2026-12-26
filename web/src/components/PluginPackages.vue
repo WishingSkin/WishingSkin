@@ -17,6 +17,7 @@ const permissionNames: Record<string, string> = {
   'host.public.read': '读取站点与公开角色资料', 'host.textures.read': '读取用户材质文件与列表', 'host.textures.write': '以插件流程为用户保存新材质',
   'host.characters.read': '读取用户角色列表', 'host.characters.write': '为用户角色穿戴皮肤或披风',
   'host.users.read': '读取用户基础摘要', 'host.points.read': '查询用户积分信息', 'host.points.spend': '在用户授权操作时扣减积分',
+  'host.points.checkin': '代表已绑定用户执行每日签到', themes: '提供声明式自定义主题包',
 }
 async function request(path: string, method = 'GET', body?: BodyInit, extra: Record<string, string> = {}) {
  const r = await fetch(path, { method, credentials: 'same-origin', headers: { 'X-CSRF-Token': props.csrfToken, ...extra }, body })

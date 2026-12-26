@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import AppModal from './AppModal.vue'
-import { feedbackRef, toast } from '../feedback'
+import CopyButton from './CopyButton.vue'
+import { modelThumbnailFromDataUrl } from './previewModel'
+import { toast } from '../feedback'
 import { t } from '../i18n'
+import { dirtyModalConfirm } from '../unsavedGuard'
 
 const props = defineProps<{
   csrfToken: string
@@ -26,31 +29,86 @@ interface LookupResult {
 const username = ref('')
 const looking = ref(false)
 const importing = ref(false)
-const error = feedbackRef('error')
+const error = ref('')
 const lookup = ref<LookupResult | null>(null)
+const skinPreviewUrl = ref('')
+const capePreviewUrl = ref('')
 const importSkin = ref(true)
 const importCape = ref(false)
 const skinName = ref('')
 const capeName = ref('')
+const defaultSkinName = ref('')
+const defaultCapeName = ref('')
 const isPublic = ref(false)
 const applyCharacterId = ref('')
+let previewController: AbortController | undefined
+
+const mojangDirty = computed(() => Boolean(lookup.value && (
+  skinName.value.trim() !== defaultSkinName.value ||
+  capeName.value.trim() !== defaultCapeName.value ||
+  isPublic.value ||
+  applyCharacterId.value !== ''
+)))
+
+function abortPreviews() {
+  previewController?.abort()
+  previewController = undefined
+}
+
+async function buildPreviews(res: LookupResult) {
+  abortPreviews()
+  skinPreviewUrl.value = ''
+  capePreviewUrl.value = ''
+  const controller = new AbortController()
+  previewController = controller
+  const model = res.skinModel === 'slim' ? 'slim' : 'default'
+  const tasks: Promise<void>[] = []
+  if (res.hasSkin && res.skinBase64) {
+    const rawSkin = 'data:image/png;base64,' + res.skinBase64
+    skinPreviewUrl.value = rawSkin
+    tasks.push(
+      modelThumbnailFromDataUrl(rawSkin, '', model, controller.signal)
+        .then(url => { if (!controller.signal.aborted) skinPreviewUrl.value = url })
+        .catch(() => { /* Keep pixelated PNG fallback if WebGL is unavailable. */ }),
+    )
+  }
+  if (res.hasCape && res.capeBase64) {
+    const rawCape = 'data:image/png;base64,' + res.capeBase64
+    capePreviewUrl.value = rawCape
+    tasks.push(
+      modelThumbnailFromDataUrl('', rawCape, 'default', controller.signal)
+        .then(url => { if (!controller.signal.aborted) capePreviewUrl.value = url })
+        .catch(() => { /* Keep pixelated PNG fallback if WebGL is unavailable. */ }),
+    )
+  }
+  await Promise.allSettled(tasks)
+}
 
 async function doLookup() {
   const name = username.value.trim()
   if (!name || looking.value || importing.value) return
+  abortPreviews()
   looking.value = true
   error.value = ''
   lookup.value = null
+  skinPreviewUrl.value = ''
+  capePreviewUrl.value = ''
   try {
     const res = await fetch(`/api/mojang/lookup?${new URLSearchParams({ name })}`, { credentials: 'same-origin' })
     if (res.status === 401) { emit('expired'); return }
     const data = await res.json().catch(() => ({}))
     if (!res.ok) { error.value = data.error || '暂时无法查询该正版玩家的材质，请稍后重试'; return }
-    lookup.value = data as LookupResult
-    importSkin.value = Boolean(lookup.value.hasSkin)
-    importCape.value = Boolean(lookup.value.hasCape)
-    skinName.value = lookup.value.name ? `${lookup.value.name} 皮肤` : ''
-    capeName.value = lookup.value.name ? `${lookup.value.name} 披风` : ''
+    const parsed = data as LookupResult
+    lookup.value = parsed
+    importSkin.value = Boolean(parsed.hasSkin)
+    importCape.value = Boolean(parsed.hasCape)
+    defaultSkinName.value = parsed.name ? `${parsed.name} 皮肤` : ''
+    defaultCapeName.value = parsed.name ? `${parsed.name} 披风` : ''
+    skinName.value = defaultSkinName.value
+    capeName.value = defaultCapeName.value
+    isPublic.value = false
+    applyCharacterId.value = ''
+    void buildPreviews(parsed)
   } catch {
     error.value = '网络异常，请稍后重试。'
   } finally {
@@ -90,10 +148,12 @@ async function doImport() {
     importing.value = false
   }
 }
+
+onBeforeUnmount(() => { abortPreviews() })
 </script>
 
 <template>
-  <AppModal :title="t('从正版玩家名导入皮肤/披风')" :busy="looking || importing" @close="emit('close')">
+  <AppModal :title="t('从正版玩家名导入皮肤/披风')" :busy="looking || importing" :confirm-close="mojangDirty ? dirtyModalConfirm : false" @close="emit('close')">
     <div class="mojang-import-dialog">
       <form class="inline-form" @submit.prevent="doLookup">
         <label for="mojang-username">{{ t('Minecraft 正版玩家名') }}</label>
@@ -118,27 +178,40 @@ async function doImport() {
       <form v-if="lookup" class="mojang-preview-form" @submit.prevent="doImport">
         <div class="mojang-player-meta">
           <strong>{{ lookup.name }}</strong>
-          <code>{{ lookup.uuid }}</code>
-          <span>{{ lookup.skinModel === 'slim' ? t('纤细手臂') : t('标准手臂') }}</span>
+          <span class="mojang-uuid-row">
+            <code>{{ lookup.uuid }}</code>
+            <CopyButton :text="lookup.uuid" :label="t('复制 UUID')" />
+          </span>
+          <span class="notice-current-badge">{{ lookup.skinModel === 'slim' ? t('纤细手臂') : t('标准手臂') }}</span>
         </div>
         <div class="mojang-preview-grid">
           <div class="mojang-preview-card">
-            <img v-if="lookup.hasSkin && lookup.skinBase64" class="pixelated-img" :src="'data:image/png;base64,' + lookup.skinBase64" :alt="lookup.name" width="96" height="96" />
-            <span v-else class="mojang-empty">{{ t('该玩家未设置自定义皮肤') }}</span>
+            <div class="mojang-preview-stage checkerboard">
+              <img v-if="lookup.hasSkin && skinPreviewUrl" class="pixelated-img" :src="skinPreviewUrl" :alt="lookup.name" />
+              <span v-else class="mojang-empty">{{ t('该玩家未设置自定义皮肤') }}</span>
+            </div>
             <label v-if="lookup.hasSkin" class="visibility-choice">
               <input v-model="importSkin" type="checkbox" :disabled="importing" />
               <span><strong>{{ t('导入皮肤') }}</strong></span>
             </label>
-            <input v-if="lookup.hasSkin && importSkin" v-model="skinName" maxlength="255" :placeholder="t('皮肤名称')" :disabled="importing" />
+            <label v-if="lookup.hasSkin && importSkin" class="binding-field">
+              <span>{{ t('皮肤名称') }}</span>
+              <input v-model="skinName" maxlength="255" :placeholder="t('皮肤名称')" :disabled="importing" />
+            </label>
           </div>
           <div class="mojang-preview-card">
-            <img v-if="lookup.hasCape && lookup.capeBase64" class="pixelated-img" :src="'data:image/png;base64,' + lookup.capeBase64" :alt="lookup.name" width="96" height="48" />
-            <span v-else class="mojang-empty">{{ t('该玩家未装备披风') }}</span>
+            <div class="mojang-preview-stage checkerboard">
+              <img v-if="lookup.hasCape && capePreviewUrl" class="pixelated-img" :src="capePreviewUrl" :alt="lookup.name" />
+              <span v-else class="mojang-empty">{{ t('该玩家未装备披风') }}</span>
+            </div>
             <label v-if="lookup.hasCape" class="visibility-choice">
               <input v-model="importCape" type="checkbox" :disabled="importing" />
               <span><strong>{{ t('导入披风') }}</strong></span>
             </label>
-            <input v-if="lookup.hasCape && importCape" v-model="capeName" maxlength="255" :placeholder="t('披风名称')" :disabled="importing" />
+            <label v-if="lookup.hasCape && importCape" class="binding-field">
+              <span>{{ t('披风名称') }}</span>
+              <input v-model="capeName" maxlength="255" :placeholder="t('披风名称')" :disabled="importing" />
+            </label>
           </div>
         </div>
         <label class="visibility-choice">
@@ -154,11 +227,11 @@ async function doImport() {
         </label>
         <p v-if="reviewUploads" class="password-rule">{{ t('本站已开启上传审核，审核通过后方可穿戴和下载。') }}</p>
         <p v-if="pointsEnabled" class="point-fee">{{ t('每次上传需 {cost} 积分，包括相同图片的新记录；失败不扣费。', { cost: uploadCost }) }}</p>
-        <div class="admin-actions">
+        <div class="modal-actions">
+          <button type="button" class="secondary-button" :disabled="importing" @click="emit('close')">{{ t('取消') }}</button>
           <button type="submit" class="primary-button" :disabled="importing || (!importSkin && !importCape)">
             {{ t(importing ? '正在导入…' : '开始导入') }}
           </button>
-          <button type="button" class="secondary-button" :disabled="importing" @click="emit('close')">{{ t('取消') }}</button>
         </div>
       </form>
     </div>

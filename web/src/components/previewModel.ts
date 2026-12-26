@@ -21,13 +21,27 @@ export function disposePreview(viewer: SkinViewer) {
 let thumbnails: Promise<unknown> = Promise.resolve()
 
 export function modelThumbnail(skinHash: string, capeHash: string, model: string, signal: AbortSignal) {
+  return renderModelThumbnail(
+    skinHash ? '/textures/' + encodeURIComponent(skinHash) : '',
+    capeHash ? '/textures/' + encodeURIComponent(capeHash) : '',
+    model,
+    signal,
+    true,
+  )
+}
+
+export function modelThumbnailFromDataUrl(skinDataUrl: string, capeDataUrl: string, model: string, signal: AbortSignal) {
+  return renderModelThumbnail(skinDataUrl, capeDataUrl, model, signal, false)
+}
+
+function renderModelThumbnail(skinUrl: string, capeUrl: string, model: string, signal: AbortSignal, withCredentials: boolean) {
   const render = thumbnails.then(async () => {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
     if (model !== 'default' && model !== 'slim') throw new Error('Unsupported model')
     const bitmaps: ImageBitmap[] = []
     let viewer: SkinViewer | undefined
     async function texture(url: string) {
-      const response = await fetch(url, { signal, credentials: 'same-origin' })
+      const response = await fetch(url, withCredentials ? { signal, credentials: 'same-origin' } : { signal })
       if (!response.ok) throw new Error('Texture unavailable')
       const bitmap = await createImageBitmap(await response.blob())
       bitmaps.push(bitmap)
@@ -35,15 +49,15 @@ export function modelThumbnail(skinHash: string, capeHash: string, model: string
     }
     try {
       const { SkinViewer } = await import('skinview3d')
-      const skin = await texture(skinHash ? '/textures/' + encodeURIComponent(skinHash) : defaultPreviewSkin(model))
-      const cape = capeHash ? await texture('/textures/' + encodeURIComponent(capeHash)) : null
+      const skin = await texture(skinUrl || defaultPreviewSkin(model))
+      const cape = capeUrl ? await texture(capeUrl) : null
       if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
       viewer = new SkinViewer({ width: 180, height: 220, pixelRatio: 1, renderPaused: true, preserveDrawingBuffer: true, zoom: 0.85 })
       viewer.controls.enabled = false
       viewer.loadSkin(skin, { model })
       if (cape) viewer.loadCape(cape, { backEquipment: 'cape' })
       const distance = viewer.camera.position.length()
-      viewer.camera.position.set(distance * 0.35, distance * 0.08, distance * (cape && !skinHash ? -0.93 : 0.93)).setLength(distance)
+      viewer.camera.position.set(distance * 0.35, distance * 0.08, distance * (cape && !skinUrl ? -0.93 : 0.93)).setLength(distance)
       viewer.camera.lookAt(0, 0, 0)
       viewer.render()
       return viewer.canvas.toDataURL('image/png')

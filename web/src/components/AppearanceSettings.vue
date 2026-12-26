@@ -109,6 +109,7 @@ async function removeThemePack(pack: PublicThemePack) {
       return
     }
     if (draft.value.themePack === pack.id) draft.value.themePack = 'default'
+    message.value = '主题包已卸载。'
     emit('updated')
   } finally {
     themePackBusy.value = false
@@ -243,6 +244,7 @@ async function save() {
     draft.value = {
       ...data,
       themePack: data.themePack || 'default',
+      layoutPreset: data.layoutPreset || 'default',
       surfaceEffect: data.surfaceEffect || 'solid',
       surfaceOpacity: data.surfaceOpacity || 0,
       surfaceBlur: data.surfaceBlur || 0,
@@ -419,6 +421,7 @@ defineExpose({ draft, dirty, busy: computed(() => busy.value || imageBusy.value 
 
         <div class="layout-preset-picker" role="radiogroup" :aria-label="t('首页布局预设')">
           <h4>{{ t('首页布局预设') }}</h4>
+          <p class="password-rule">{{ t('布局预设仅调整首页排版结构与留白节奏，配色始终跟随当前主题包，具体文案与区块仍可在下方「首页内容」中自由增删排序。') }}</p>
           <div class="theme-pack-grid">
             <button
               v-for="lp in layoutPresets"

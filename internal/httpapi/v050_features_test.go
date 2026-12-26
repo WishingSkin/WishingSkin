@@ -106,13 +106,24 @@ func TestV050FeaturesBothDatabases(t *testing.T) {
 				t.Fatalf("unexpected applied character: %+v", updated)
 			}
 
-			// Creator profile must NOT leak email.
+			// Creator profile must NOT leak email and must expose working /api/avatars/<id>.png URL.
 			creatorResp := f.raw(0, "GET", "/api/creators/1", "", nil)
 			if creatorResp.Code != 200 {
 				t.Fatalf("creator profile: %d %s", creatorResp.Code, creatorResp.Body.String())
 			}
 			if strings.Contains(creatorResp.Body.String(), "1@example.test") || strings.Contains(creatorResp.Body.String(), "email") {
 				t.Fatalf("creator profile leaked email: %s", creatorResp.Body.String())
+			}
+			var creatorProfile creatorProfileView
+			if err := json.Unmarshal(creatorResp.Body.Bytes(), &creatorProfile); err != nil {
+				t.Fatalf("decode creator profile: %v", err)
+			}
+			if creatorProfile.AvatarURL != "/api/avatars/1.png" {
+				t.Fatalf("expected /api/avatars/1.png, got %q", creatorProfile.AvatarURL)
+			}
+			avatarResp := f.raw(0, "GET", creatorProfile.AvatarURL, "", nil)
+			if avatarResp.Code != 200 || !strings.HasPrefix(avatarResp.Header().Get("Content-Type"), "image/png") {
+				t.Fatalf("creator avatar fetch failed: code=%d ct=%q", avatarResp.Code, avatarResp.Header().Get("Content-Type"))
 			}
 
 			// Bulk review cape -> approved.

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
 import { confirmAction, feedbackRef, toast } from '../feedback'
 import { t } from '../i18n'
+import { dirtyModalConfirm } from '../unsavedGuard'
 
 interface AdminCollection {
   id: string
@@ -32,6 +33,9 @@ const coverRecordId = ref('')
 const isFeatured = ref(true)
 const sortOrder = ref(0)
 const recordIdsText = ref('')
+const editInit = ref('')
+const collectionSnapshot = () => JSON.stringify([slug.value.trim(), title.value.trim(), description.value.trim(), coverRecordId.value.trim(), isFeatured.value, Number(sortOrder.value) || 0, recordIdsText.value.trim()])
+const collectionDirty = computed(() => editing.value && collectionSnapshot() !== editInit.value)
 
 async function load() {
   loading.value = true
@@ -58,6 +62,7 @@ function openCreate() {
   isFeatured.value = true
   sortOrder.value = 0
   recordIdsText.value = ''
+  editInit.value = collectionSnapshot()
   editing.value = true
 }
 
@@ -70,6 +75,7 @@ function openEdit(col: AdminCollection) {
   isFeatured.value = col.isFeatured
   sortOrder.value = col.sortOrder
   recordIdsText.value = (col.recordIds || []).join('\n')
+  editInit.value = collectionSnapshot()
   editing.value = true
 }
 
@@ -98,7 +104,7 @@ async function save() {
     const data = await res.json().catch(() => ({}))
     if (!res.ok) { error.value = data.error || '暂时无法保存合集'; return }
     editing.value = false
-    toast(t('保存合集'))
+    toast(t('合集已保存。'))
     emit('updated')
     await load()
   } finally {
@@ -118,6 +124,7 @@ async function remove(col: AdminCollection) {
     })
     if (res.status === 401) { emit('expired'); return }
     if (!res.ok) { error.value = '暂时无法删除合集'; return }
+    toast(t('合集已删除。'))
     emit('updated')
     await load()
   } finally {
@@ -154,7 +161,7 @@ onMounted(() => { void load() })
       </article>
     </div>
 
-    <AppModal v-if="editing" :title="t(editId ? '编辑合集' : '新建合集')" :busy="busy" @close="editing = false">
+    <AppModal v-if="editing" :title="t(editId ? '编辑合集' : '新建合集')" :busy="busy" :confirm-close="collectionDirty ? dirtyModalConfirm : false" @close="editing = false">
       <form class="admin-manage-section" @submit.prevent="save">
         <label class="binding-field"><span>{{ t('合集标识（slug）') }}</span><input v-model="slug" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="64" required placeholder="winter-2026" :disabled="busy" /></label>
         <label class="binding-field"><span>{{ t('合集标题') }}</span><input v-model="title" maxlength="120" required :disabled="busy" /></label>
@@ -165,9 +172,9 @@ onMounted(() => { void load() })
         </div>
         <label class="visibility-choice"><input v-model="isFeatured" type="checkbox" :disabled="busy" /><span><strong>{{ t('设为精选') }}</strong></span></label>
         <label class="binding-field"><span>{{ t('包含材质编号（每行或逗号分隔）') }}</span><textarea v-model="recordIdsText" rows="4" :disabled="busy"></textarea></label>
-        <div class="admin-actions">
-          <button type="submit" class="primary-button" :disabled="busy">{{ t('保存合集') }}</button>
+        <div class="modal-actions">
           <button type="button" class="secondary-button" :disabled="busy" @click="editing = false">{{ t('取消') }}</button>
+          <button type="submit" class="primary-button" :disabled="busy">{{ t('保存合集') }}</button>
         </div>
       </form>
     </AppModal>

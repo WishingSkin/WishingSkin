@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue'
-import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
+import ToastStack from './ToastStack.vue'
+import { computed, onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { t } from '../i18n'
 import { confirmAction, modalStack } from '../feedback'
 
@@ -16,6 +17,7 @@ const props = defineProps<{ title: string; busy?: boolean; wide?: boolean; alert
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 const titleId = useId()
+const isTopModal = computed(() => modalStack.value[modalStack.value.length - 1] === titleId)
 let previousFocus: HTMLElement | null = null
 let active = true
 let closing = false
@@ -82,6 +84,7 @@ onBeforeUnmount(() => {
     <Transition name="modal-motion" appear><dialog ref="dialog" :role="alert ? 'alertdialog' : 'dialog'" class="app-modal" :class="{ 'app-modal-wide': wide }" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="close" @pointerdown="onPointerDown" @click="backdrop">
       <header class="app-modal-heading"><h2 :id="titleId">{{ title }}</h2><button type="button" class="secondary-button modal-close" :disabled="busy" :aria-label="t('关闭')" @click="close"><AppIcon name="close" /></button></header>
       <div class="app-modal-body"><slot /></div>
+      <ToastStack v-if="isTopModal" />
     </dialog></Transition>
   </Teleport>
 </template>

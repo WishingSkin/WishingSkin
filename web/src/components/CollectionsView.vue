@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import CopyButton from './CopyButton.vue'
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import ModelThumbnail from './ModelThumbnail.vue'
 import { t } from '../i18n'
@@ -28,10 +29,13 @@ const total = ref(0)
 const page = ref(1)
 const loading = ref(false)
 const error = ref('')
+const notFound = ref(false)
+const shareUrl = computed(() => typeof window !== 'undefined' ? window.location.href : '')
 
 async function loadList() {
   loading.value = true
   error.value = ''
+  notFound.value = false
   try {
     const res = await fetch('/api/collections', { credentials: 'same-origin' })
     const data = await res.json().catch(() => ({}))
@@ -47,10 +51,23 @@ async function loadList() {
 async function loadDetail(slug: string) {
   loading.value = true
   error.value = ''
+  notFound.value = false
   try {
     const res = await fetch(`/api/collections/${encodeURIComponent(slug)}?page=${page.value}&pageSize=24`, { credentials: 'same-origin' })
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) { error.value = data.error || '合集不存在'; activeCollection.value = null; textures.value = []; return }
+    if (res.status === 404) {
+      error.value = '合集不存在'
+      notFound.value = true
+      activeCollection.value = null
+      textures.value = []
+      return
+    }
+    if (!res.ok) {
+      error.value = data.error || '暂时无法读取合集'
+      activeCollection.value = null
+      textures.value = []
+      return
+    }
     activeCollection.value = data.collection
     textures.value = data.textures || []
     total.value = data.total || 0
@@ -76,7 +93,10 @@ watch(() => props.slug, next => {
         <button type="button" class="secondary-button" @click="emit('navigate', '/library')">{{ t('公开库') }}</button>
       </div>
       <LoadingSkeleton v-if="loading" layout="cards" :count="6" />
-      <div v-else-if="error" class="empty-state panel" role="alert"><p>{{ t(error) }}</p></div>
+      <div v-else-if="error" class="empty-state panel" role="alert">
+        <p>{{ t(error) }}</p>
+        <button type="button" class="secondary-button" @click="loadList">{{ t('重新加载') }}</button>
+      </div>
       <div v-else-if="!collections.length" class="empty-state panel"><p>{{ t('暂无精选合集') }}</p></div>
       <div v-else class="collections-grid">
         <button v-for="col in collections" :key="col.id" type="button" class="panel collection-card" @click="emit('navigate', collectionPath(col.slug))">
@@ -104,10 +124,16 @@ watch(() => props.slug, next => {
           <h1>{{ activeCollection?.title || t('精选合集') }}</h1>
           <p v-if="activeCollection?.description">{{ activeCollection.description }}</p>
         </div>
+        <div class="page-heading-actions">
+          <CopyButton v-if="activeCollection" :text="shareUrl" variant="text" :label="t('复制链接')" />
+        </div>
       </div>
       <LoadingSkeleton v-if="loading" layout="cards" :count="6" />
-      <div v-else-if="error" class="empty-state panel" role="alert"><p>{{ t(error) }}</p></div>
-      <div v-else-if="!textures.length" class="empty-state panel"><p>{{ t('该创作者暂未发布公开材质。') }}</p></div>
+      <div v-else-if="error" class="empty-state panel" role="alert">
+        <p>{{ t(error) }}</p>
+        <button v-if="!notFound" type="button" class="secondary-button" @click="loadDetail(slug)">{{ t('重新加载') }}</button>
+      </div>
+      <div v-else-if="!textures.length" class="empty-state panel"><p>{{ t('该合集暂无公开材质。') }}</p></div>
       <div v-else class="panel">
         <div class="material-cards">
           <div v-for="item in textures" :key="item.id" class="material-card" role="button" tabindex="0" @click="emit('navigate', libraryItemPath(item.id))" @keydown.enter="emit('navigate', libraryItemPath(item.id))">
