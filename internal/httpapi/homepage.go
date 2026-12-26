@@ -193,7 +193,7 @@ func validateHomepage(value homepageSettings) error {
 			return err
 		}
 		if block.Source != "" {
-			if block.Kind != "showcase" || (block.Source != "trending" && block.Source != "likes" && block.Source != "collections") {
+			if block.Kind != "showcase" || (block.Source != "trending" && block.Source != "likes" && block.Source != "collections" && block.Source != "featured_collections") {
 				return errors.New("首页展示来源无效")
 			}
 		}

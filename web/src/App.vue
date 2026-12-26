@@ -22,6 +22,7 @@ import OAuthAccount from './components/OAuthAccount.vue'
 import OIDCAccount from './components/OIDCAccount.vue'
 import MinecraftAccount from './components/MinecraftAccount.vue'
 import CharacterViewer from './components/CharacterViewer.vue'
+import HeadCommandPanel from './components/HeadCommandPanel.vue'
 import ModelThumbnail from './components/ModelThumbnail.vue'
 import SiteFooter from './components/SiteFooter.vue'
 import NoticeCenter from './components/NoticeCenter.vue'
@@ -1400,7 +1401,7 @@ onBeforeUnmount(() => {
 
           <RegistrationSettings :site="site" :csrf-token="csrfToken" @updated="loadSite" @expired="expireSession" />
           </SettingsWorkspace></template></Administration>
-        <TextureBrowser v-if="page === 'wardrobe' || page === 'library'" :key="`${user.id}:${page}`" :mode="page" :csrf-token="csrfToken" :detail-id="page === 'library' ? libraryDetailId : ''" :wardrobe="wardrobe" :wardrobe-busy="wardrobeBusy" :wardrobe-error="wardrobeError" :texture-actions="allTextureActions" @open-detail="id => { if (page === 'library') navigate(libraryItemPath(id)) }" @open-creator="id => navigate(creatorPath(id))" @open-collections="navigate('/collections')" @refresh="loadWardrobe" @changed="loadWardrobe" @wear="wearCollected" @upload="openUpload" @plugin-action="activeTextureActionDirty = false; activeTextureAction = $event" @expired="expireSession" />
+        <TextureBrowser v-if="page === 'wardrobe' || page === 'library'" :key="`${user.id}:${page}`" :mode="page" :csrf-token="csrfToken" :is-admin="!!user?.isAdmin" :detail-id="page === 'library' ? libraryDetailId : ''" :wardrobe="wardrobe" :wardrobe-busy="wardrobeBusy" :wardrobe-error="wardrobeError" :texture-actions="allTextureActions" @open-detail="id => { if (page === 'library') navigate(libraryItemPath(id)) }" @open-creator="id => navigate(creatorPath(id))" @open-collections="navigate('/collections')" @refresh="loadWardrobe" @changed="loadWardrobe" @wear="wearCollected" @upload="openUpload" @plugin-action="activeTextureActionDirty = false; activeTextureAction = $event" @expired="expireSession" />
         <template v-if="page === 'characters'">
           <div class="page-heading"><div><h1>{{ t("角色管理") }}</h1></div><button class="secondary-button" type="button" :disabled="charactersBusy || actionBusy" @click="loadCharacters">{{ charactersBusy ? t('正在刷新…') : t('刷新列表') }}</button></div>
 
@@ -1428,6 +1429,7 @@ onBeforeUnmount(() => {
                 <section v-for="texture in [{ label: t('皮肤'), hash: selected.skinHash, kind: 'skin' }, { label: t('披风'), hash: selected.capeHash, kind: 'cape' }]" :key="`${selected.id}-${texture.kind}`" class="texture-section"><div class="texture-heading"><h3>{{ texture.label }}</h3><a v-if="texture.hash" class="download-link" :href="textureUrl(texture.hash)" :download="`${selected.name}-${texture.kind}.png`">{{ t("下载 PNG") }}<AppIcon name="download" /></a></div><div class="texture-preview checkerboard" :class="{ 'has-texture': texture.hash && !failedImages.includes(texture.hash) }"><img v-if="texture.hash && !failedImages.includes(texture.hash)" :src="textureUrl(texture.hash)" :alt="t('角色“{name}”的 {kind} PNG 材质平面图', { name: selected.name, kind: texture.label })" @error="imageFailed(texture.hash)" /><div v-else class="texture-placeholder"><AppIcon :name="texture.hash ? 'error' : 'plus'" /><p>{{ texture.hash ? t('材质预览加载失败') : t('尚未设置{kind}', { kind: texture.label }) }}</p><small v-if="texture.hash">{{ t("可尝试下载或刷新列表") }}</small></div></div></section>
                 </div>
               </details>
+              <HeadCommandPanel :player-name="selected.name" :skin-hash="selected.skinHash" />
             </section>
             <section v-else class="empty-state panel"><span class="empty-character" aria-hidden="true"><InterfaceIcon name="empty-character" /></span><h2>{{ t("创建你的第一个角色") }}</h2><p>{{ t("创建后即可穿戴皮肤和披风，你也可以先去上传材质。") }}</p><button class="secondary-button" type="button" @click="navigate('/user/resources/upload')">{{ t("前往上传材质") }}</button></section>
               <OutfitsPanel :csrf-token="csrfToken" :selected-character="selected" :textures="textures" :wardrobe="wardrobe" @applied="refreshAfterOutfitApplied" @expired="expireSession" />
@@ -1461,6 +1463,7 @@ onBeforeUnmount(() => {
               </div>
               <button v-if="(!selectedTexture.reviewState || selectedTexture.reviewState==='approved') && (selectedTexture.owned || selectedTexture.public)" class="secondary-button material-wear" type="button" :disabled="actionBusy || wardrobeBusy || !!wardrobeError || wardrobe.some(item => item.id === selectedTexture?.id)" @click="collectOwnTexture">{{ wardrobe.some(item => item.id === selectedTexture?.id) ? t('已在衣柜') : t('收藏到衣柜') }}</button>
               <p v-if="selectedTexture.reviewState && selectedTexture.reviewState !== 'approved'" class="password-rule">{{ t('材质通过审核后可预览和下载。') }}</p><details v-else :key="selectedTexture.id" class="texture-sources" :open="materialFallback === selectedTexture.id"><summary>{{ t("PNG 材质与下载") }}</summary><div class="texture-preview checkerboard"><img v-if="!failedImages.includes(selectedTexture.fileHash)" :src="textureUrl(selectedTexture.fileHash)" :alt="t('“{name}”的 PNG 材质平面图', { name: selectedTexture.name })" @error="imageFailed(selectedTexture.fileHash)" /><p v-else class="texture-placeholder">{{ t("材质预览加载失败，可尝试下载或刷新列表。") }}</p></div><a class="download-link material-download" :href="textureUrl(selectedTexture.fileHash)" :download="`${selectedTexture.name}.png`">{{ t("下载 PNG") }}</a></details>
+              <HeadCommandPanel v-if="selectedTexture.kind === 'skin' && (!selectedTexture.reviewState || selectedTexture.reviewState === 'approved')" :skin-hash="selectedTexture.fileHash" />
               <button class="secondary-button material-wear" type="button" @click="navigate('/user')">{{ t("前往角色管理穿戴") }}</button>
               <button type="button" class="primary-button material-wear" :disabled="actionBusy || (selectedTexture.reviewState && selectedTexture.reviewState !== 'approved')" @click="applyingTexture = selectedTexture">{{ t('应用到角色') }}</button>
               <div v-if="selectedTextureActions.length" class="texture-plugin-actions">

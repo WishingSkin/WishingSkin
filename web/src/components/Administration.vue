@@ -193,7 +193,54 @@ async function loadEvents() {
   } catch { eventError.value = '暂时无法读取管理记录' }
   finally { eventsBusy.value = false }
 }
-function findEvents() { eventPage.value = 1; eventQuery.value = eventSearch.value.trim(); loadEvents() }
+function readUrlFilters() {
+  if (typeof window === 'undefined') return
+  const params = new URLSearchParams(window.location.search)
+  const uq = params.get('q') || ''
+  search.value = uq
+  query.value = uq
+  filterRole.value = params.get('role') || ''
+  filterStatus.value = params.get('status') || ''
+  filterMinecraft.value = params.get('mc') || ''
+  const up = Number(params.get('page'))
+  userPage.value = Number.isInteger(up) && up >= 1 ? up : 1
+
+  const eq = params.get('eq') || ''
+  eventSearch.value = eq
+  eventQuery.value = eq
+  eventActionFilter.value = params.get('action') || ''
+  eventTargetFilter.value = params.get('target') || ''
+  eventFromDate.value = params.get('from') || ''
+  eventToDate.value = params.get('to') || ''
+  const ep = Number(params.get('epage'))
+  eventPage.value = Number.isInteger(ep) && ep >= 1 ? ep : 1
+}
+
+function syncUrlFilters() {
+  if (typeof window === 'undefined') return
+  const params = new URLSearchParams()
+  if (tab.value === 'users') {
+    if (query.value.trim()) params.set('q', query.value.trim())
+    if (filterRole.value) params.set('role', filterRole.value)
+    if (filterStatus.value) params.set('status', filterStatus.value)
+    if (filterMinecraft.value) params.set('mc', filterMinecraft.value)
+    if (userPage.value > 1) params.set('page', String(userPage.value))
+  } else if (tab.value === 'events') {
+    if (eventQuery.value.trim()) params.set('eq', eventQuery.value.trim())
+    if (eventActionFilter.value.trim()) params.set('action', eventActionFilter.value.trim())
+    if (eventTargetFilter.value.trim()) params.set('target', eventTargetFilter.value.trim())
+    if (eventFromDate.value) params.set('from', eventFromDate.value)
+    if (eventToDate.value) params.set('to', eventToDate.value)
+    if (eventPage.value > 1) params.set('epage', String(eventPage.value))
+  }
+  const qs = params.toString()
+  const next = window.location.pathname + (qs ? `?${qs}` : '')
+  if (next !== window.location.pathname + window.location.search) {
+    window.history.replaceState(window.history.state, '', next)
+  }
+}
+
+function findEvents() { eventPage.value = 1; eventQuery.value = eventSearch.value.trim(); syncUrlFilters(); loadEvents() }
 async function exportEvents(format: 'csv' | 'json' = 'csv') {
   if (eventsBusy.value) return
   const response = await fetch(`/api/admin/events/export?${buildEventParams({ format })}`, { credentials: 'same-origin' })
@@ -202,8 +249,8 @@ async function exportEvents(format: 'csv' | 'json' = 'csv') {
   const blob = await response.blob()
   const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = format === 'json' ? 'wishingskin-audit-export.json' : 'wishingskin-admin-events.csv'; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-function findUsers() { if (usersBusy.value || saving.value) return; query.value = search.value; userPage.value = 1; pending.value = null; loadUsers() }
-function turnPage(kind: 'users' | 'events', offset: number) { if (kind === 'users') { userPage.value += offset; pending.value = null; loadUsers() } else { eventPage.value += offset; loadEvents() } }
+function findUsers() { if (usersBusy.value || saving.value) return; query.value = search.value; userPage.value = 1; pending.value = null; syncUrlFilters(); loadUsers() }
+function turnPage(kind: 'users' | 'events', offset: number) { if (kind === 'users') { userPage.value += offset; pending.value = null; syncUrlFilters(); loadUsers() } else { eventPage.value += offset; syncUrlFilters(); loadEvents() } }
 function selectTab(value: AdminTab) { emit('navigate', adminPath(value)) }
 async function confirm(user: AdminUser, field: 'banned' | 'isAdmin' | 'emailVerified') { pending.value = { user, field, value: !user[field] }; actionError.value = ''; message.value = ''; await nextTick(); confirmButton.value?.focus() }
 async function apply() {
@@ -327,8 +374,14 @@ function formatBackupDate(value?: string) {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale.value === 'en' ? 'en-US' : locale.value === 'zh-TW' ? 'zh-TW' : 'zh-CN')
 }
-onMounted(() => { void loadOverview() })
-watch(tab, value => { if (value === 'users') void loadUsers(); if (value === 'events') void loadEvents() }, { immediate: true })
+onMounted(() => { readUrlFilters(); void loadOverview(); if (tab.value === 'users') void loadUsers(); if (tab.value === 'events') void loadEvents() })
+watch(tab, (value, oldValue) => {
+  if (oldValue !== undefined) {
+    if (value === 'users') void loadUsers()
+    if (value === 'events') void loadEvents()
+    syncUrlFilters()
+  }
+})
 </script>
 
 <template>

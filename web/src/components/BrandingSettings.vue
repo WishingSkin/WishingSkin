@@ -255,6 +255,7 @@ defineExpose({ dirty: computed(() => props.section === 'homepage' ? homepageDirt
             <option value="trending">{{ t('近期热门材质') }}</option>
             <option value="likes">{{ t('点赞最多材质') }}</option>
             <option value="collections">{{ t('收藏最多材质') }}</option>
+            <option value="featured_collections">{{ t('精选合集') }}</option>
           </select>
         </label>
         <template v-if="!block.source">

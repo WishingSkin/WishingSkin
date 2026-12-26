@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import LoadingSkeleton from './LoadingSkeleton.vue'
 import CopyButton from './CopyButton.vue'
-import { feedbackRef } from '../feedback'
+import { confirmAction, feedbackRef, toast } from '../feedback'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { locale, t } from '../i18n'
 import { useUnsavedGuard } from '../unsavedGuard'
@@ -21,7 +21,20 @@ interface GeneratedResult {
   expiresAt: number
 }
 
+interface InvitationCodeItem {
+  id: string
+  code: string
+  remainingUses: number
+  expiresAt: number
+  generatedAt: number
+  usedAt: number | null
+  status: 'available' | 'exhausted' | 'expired'
+}
+
 const options = ref<InvitationOptions | null>(null)
+const recentCodes = ref<InvitationCodeItem[]>([])
+const recentTotal = ref(0)
+const recentLoading = ref(false)
 const enabled = ref(false)
 const required = ref(false)
 const count = ref(10)
@@ -56,6 +69,48 @@ function date(seconds: number) {
   return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(seconds * 1000))
 }
 
+async function loadRecentCodes() {
+  recentLoading.value = true
+  try {
+    const response = await fetch('/api/admin/plugins/invitations/codes?limit=10', { credentials: 'same-origin' })
+    if (response.status === 401) { emit('expired'); return }
+    if (!response.ok) return
+    const data = await response.json() as { codes?: InvitationCodeItem[]; total?: number }
+    recentCodes.value = Array.isArray(data.codes) ? data.codes : []
+    recentTotal.value = typeof data.total === 'number' ? data.total : recentCodes.value.length
+  } catch {
+    // Keep main settings accessible if recent list fetch fails.
+  } finally {
+    recentLoading.value = false
+  }
+}
+
+async function revokeCode(item: InvitationCodeItem) {
+  if (busy.value) return
+  if (!await confirmAction({ title: t('停用邀请码'), message: t('确定停用邀请码“{code}”？停用后将无法继续用于注册。', { code: item.code || item.id.slice(0, 8) }), danger: true, confirmLabel: '停用' })) return
+  busy.value = true
+  error.value = ''
+  try {
+    const response = await fetch(`/api/admin/plugins/invitations/codes/${encodeURIComponent(item.id)}/revoke`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': props.csrfToken },
+    })
+    if (response.status === 401) { emit('expired'); return }
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      error.value = data.error || '暂时无法停用邀请码'
+      return
+    }
+    toast(t('邀请码已停用。'))
+    await loadRecentCodes()
+  } catch {
+    error.value = '暂时无法停用邀请码'
+  } finally {
+    busy.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -67,6 +122,7 @@ async function load() {
     options.value = data
     enabled.value = data.enabled
     required.value = data.required
+    if (data.enabled) void loadRecentCodes()
   } catch {
     error.value = '暂时无法读取插件设置'
   } finally {
@@ -142,6 +198,7 @@ async function submit(generate: boolean) {
     } else {
       options.value = { enabled: !!data.enabled, required: !!data.required, migration: options.value?.migration }
       message.value = '插件设置已保存。'
+      if (data.enabled) void loadRecentCodes()
       emit('updated')
     }
   } catch {
@@ -265,6 +322,30 @@ onMounted(load)
           <span>{{ t(s === 'available' ? '可用' : '全部') }}</span>
           <button v-for="f in (['txt', 'csv'] as const)" :key="f" class="secondary-button" type="button" :aria-label="t(s === 'available' ? '导出可用邀请码 {f}' : '导出全部邀请码 {f}', { f: f.toUpperCase() })" @click="download(s, f)">{{ f.toUpperCase() }}</button>
         </div>
+      </div>
+
+      <div v-if="options.enabled" class="invitation-recent">
+        <div class="settings-section-heading">
+          <h3>{{ t('最近生成的邀请码') }} <small v-if="recentTotal">({{ recentTotal }})</small></h3>
+          <button type="button" class="text-button" :disabled="recentLoading || busy" @click="loadRecentCodes">{{ recentLoading ? t('正在加载…') : t('刷新') }}</button>
+        </div>
+        <p v-if="recentLoading && !recentCodes.length" class="password-rule">{{ t('正在加载…') }}</p>
+        <p v-else-if="!recentCodes.length" class="password-rule">{{ t('暂无邀请码记录。') }}</p>
+        <ul v-else class="invitation-recent-list">
+          <li v-for="item in recentCodes" :key="item.id" class="invitation-recent-row">
+            <div class="invitation-recent-code">
+              <code>{{ item.code || t('（未加密旧码）') }}</code>
+              <CopyButton v-if="item.code" :text="item.code" :label="t('复制')" />
+            </div>
+            <div class="invitation-recent-meta">
+              <span class="invitation-status-badge" :class="item.status">{{ t(item.status === 'available' ? '可用' : item.status === 'expired' ? '已过期' : '已用完') }}</span>
+              <span>{{ t('剩余 {n} 次', { n: item.remainingUses }) }}</span>
+              <span v-if="item.expiresAt">{{ t('至 {date}', { date: date(item.expiresAt) }) }}</span>
+              <span v-else>{{ t('永久有效') }}</span>
+            </div>
+            <button v-if="item.status === 'available'" type="button" class="text-button danger-text" :disabled="busy" @click="revokeCode(item)">{{ t('停用') }}</button>
+          </li>
+        </ul>
       </div>
 
       <div v-if="options.migration" class="invitation-migration">

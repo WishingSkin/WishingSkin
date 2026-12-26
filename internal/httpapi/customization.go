@@ -373,7 +373,9 @@ func (a *Server) registerCustomization() {
 	a.mux.HandleFunc("POST /api/admin/services/turnstile-test", a.testTurnstile)
 	a.mux.HandleFunc("GET /api/admin/plugins/invitations", a.invitationPlugin)
 	a.mux.HandleFunc("PATCH /api/admin/plugins/invitations", a.updateInvitationPlugin)
+	a.mux.HandleFunc("GET /api/admin/plugins/invitations/codes", a.listInvitationCodes)
 	a.mux.HandleFunc("POST /api/admin/plugins/invitations/codes", a.createInvitationBatch)
+	a.mux.HandleFunc("POST /api/admin/plugins/invitations/codes/{id}/revoke", a.revokeInvitationCode)
 	a.mux.HandleFunc("GET /api/admin/plugins/invitations/export", a.exportInvitationCodes)
 }
 

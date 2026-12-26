@@ -399,3 +399,122 @@ func (a *Server) exportInvitationCodes(w http.ResponseWriter, r *http.Request) {
 	}
 	writer.Flush()
 }
+
+type invitationCodeView struct {
+	ID            string `json:"id"`
+	Code          string `json:"code"`
+	RemainingUses int    `json:"remainingUses"`
+	ExpiresAt     int64  `json:"expiresAt"`
+	GeneratedAt   int64  `json:"generatedAt"`
+	UsedAt        *int64 `json:"usedAt"`
+	Status        string `json:"status"`
+}
+
+func (a *Server) listInvitationCodes(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.adminRead(w, r); !ok {
+		return
+	}
+	limit := 10
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 50 {
+			failure(w, 400, "查询数量须为 1–50")
+			return
+		}
+		limit = n
+	}
+	if len(a.cfg.SettingsKey) != 32 {
+		failure(w, 503, "本地设置密钥尚不可用，无法读取邀请码")
+		return
+	}
+	var total int64
+	if err := a.s.DB.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*) FROM invitation_codes")).Scan(&total); err != nil {
+		failure(w, 503, "暂时无法读取邀请码")
+		return
+	}
+	rows, err := a.s.DB.QueryContext(r.Context(), a.s.Bind(
+		"SELECT code_hash,encrypted_code,remaining_uses,expires_at,generated_at,used_at FROM invitation_codes ORDER BY generated_at DESC,code_hash DESC LIMIT ?"), limit)
+	if err != nil {
+		failure(w, 503, "暂时无法读取邀请码")
+		return
+	}
+	defer rows.Close()
+	now := time.Now().Unix()
+	items := make([]invitationCodeView, 0)
+	for rows.Next() {
+		var sealed sql.NullString
+		var usedAt sql.NullInt64
+		var item invitationCodeView
+		if err := rows.Scan(&item.ID, &sealed, &item.RemainingUses, &item.ExpiresAt, &item.GeneratedAt, &usedAt); err != nil {
+			failure(w, 503, "暂时无法读取邀请码")
+			return
+		}
+		if sealed.Valid {
+			plain, err := securebox.Open(a.cfg.SettingsKey, sealed.String, "wishingskin:invitation_code:v1")
+			if err != nil {
+				failure(w, 503, "邀请码密文无法解密，请检查本地设置密钥")
+				return
+			}
+			item.Code = plain
+		}
+		if usedAt.Valid {
+			v := usedAt.Int64
+			item.UsedAt = &v
+		}
+		switch {
+		case item.RemainingUses <= 0:
+			item.Status = "exhausted"
+		case item.ExpiresAt > 0 && item.ExpiresAt <= now:
+			item.Status = "expired"
+		default:
+			item.Status = "available"
+		}
+		items = append(items, item)
+	}
+	if rows.Err() != nil {
+		failure(w, 503, "暂时无法读取邀请码")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, 200, map[string]any{"codes": items, "total": total})
+}
+
+func (a *Server) revokeInvitationCode(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.adminRequest(w, r)
+	if !ok {
+		return
+	}
+	id := strings.ToLower(strings.TrimSpace(r.PathValue("id")))
+	if !isHexID(id, 64) {
+		failure(w, 404, "邀请码不存在")
+		return
+	}
+	tx, ok := a.beginAdminWrite(w, r, u)
+	if !ok {
+		return
+	}
+	defer tx.Rollback()
+	var remaining int
+	err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT remaining_uses FROM invitation_codes WHERE code_hash=? FOR UPDATE"), id).Scan(&remaining)
+	if errors.Is(err, sql.ErrNoRows) {
+		failure(w, 404, "邀请码不存在")
+		return
+	}
+	if err != nil {
+		failure(w, 503, "暂时无法停用邀请码")
+		return
+	}
+	if _, err := tx.ExecContext(r.Context(), a.s.Bind("UPDATE invitation_codes SET remaining_uses=0 WHERE code_hash=?"), id); err != nil {
+		failure(w, 503, "暂时无法停用邀请码")
+		return
+	}
+	if err := a.s.RecordAdminEvent(r.Context(), tx, u.ID, "invitation.revoke", "invitation", id, store.AdminChange{Field: "remainingUses", Before: strconv.Itoa(remaining), After: "0"}); err != nil {
+		failure(w, 503, "暂时无法记录停用操作")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		failure(w, 503, "暂时无法停用邀请码")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

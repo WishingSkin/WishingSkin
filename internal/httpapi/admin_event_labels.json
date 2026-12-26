@@ -16,6 +16,10 @@
       "zh-CN": "导出邀请码",
       "en": "Export invitation codes"
     },
+    "invitation.revoke": {
+      "zh-CN": "停用邀请码",
+      "en": "Revoke invitation code"
+    },
     "points.code.create": {
       "zh-CN": "生成积分码",
       "en": "Create point codes"

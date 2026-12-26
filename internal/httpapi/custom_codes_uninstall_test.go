@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	rp "github.com/WishingSkin/WishingSkin/internal/runtimeplugin"
 	sdk "github.com/WishingSkin/WishingSkin/pkg/plugin"
@@ -311,6 +312,139 @@ func TestUninstallDynamicPackageKeepOrPurgeConfigBothDatabases(t *testing.T) {
 			if strings.Contains(settingsAfterPurge.Body.String(), "custom-hello") || !strings.Contains(settingsAfterPurge.Body.String(), `"api_key":false`) {
 				t.Fatalf("expected clean defaults after keepConfig=false reinstall, got %s", settingsAfterPurge.Body.String())
 			}
+		})
+	}
+}
+
+func TestInvitationListAndRevokeBothDatabases(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			f := newManagementApp(t, dialect)
+			webStatus(t, f.call(3, "PATCH", "/api/admin/registration", map[string]any{
+				"mode":                    "invitation",
+				"manualEmailVerification": true,
+			}), 204)
+
+			// Non-admin cannot list or revoke.
+			webStatus(t, f.call(1, "GET", "/api/admin/plugins/invitations/codes", nil), 403)
+			webStatus(t, f.call(1, "POST", "/api/admin/plugins/invitations/codes/"+tokenHash("REVOKE-ME-1")+"/revoke", nil), 403)
+
+			// Create custom invitation code.
+			webStatus(t, f.call(3, "POST", "/api/admin/plugins/invitations/codes", map[string]any{
+				"customCode": "REVOKE-ME-1",
+				"maxUses":    3,
+				"hours":      24,
+			}), 201)
+
+			// Invalid limit / ID validation.
+			webStatus(t, f.call(3, "GET", "/api/admin/plugins/invitations/codes?limit=0", nil), 400)
+			webStatus(t, f.call(3, "GET", "/api/admin/plugins/invitations/codes?limit=51", nil), 400)
+			webStatus(t, f.call(3, "POST", "/api/admin/plugins/invitations/codes/bad-id/revoke", nil), 404)
+
+			// List returns code with no-store header and available status.
+			listResp := f.call(3, "GET", "/api/admin/plugins/invitations/codes?limit=10", nil)
+			webStatus(t, listResp, 200)
+			if listResp.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("expected Cache-Control: no-store, got %q", listResp.Header().Get("Cache-Control"))
+			}
+			var listData struct {
+				Total int64 `json:"total"`
+				Codes []struct {
+					ID            string `json:"id"`
+					Code          string `json:"code"`
+					Status        string `json:"status"`
+					RemainingUses int    `json:"remainingUses"`
+				} `json:"codes"`
+			}
+			if err := json.Unmarshal(listResp.Body.Bytes(), &listData); err != nil || len(listData.Codes) != 1 {
+				t.Fatalf("unexpected list response: %s err=%v", listResp.Body.String(), err)
+			}
+			if listData.Codes[0].Code != "REVOKE-ME-1" || listData.Codes[0].Status != "available" || listData.Codes[0].RemainingUses != 3 {
+				t.Fatalf("unexpected item: %+v", listData.Codes[0])
+			}
+
+			// Revoke returns 204, sets exhausted, blocks registration, and records admin event.
+			webStatus(t, f.call(3, "POST", "/api/admin/plugins/invitations/codes/"+listData.Codes[0].ID+"/revoke", nil), 204)
+			listAfter := f.call(3, "GET", "/api/admin/plugins/invitations/codes?limit=10", nil)
+			webStatus(t, listAfter, 200)
+			if !strings.Contains(listAfter.Body.String(), `"status":"exhausted"`) || !strings.Contains(listAfter.Body.String(), `"remainingUses":0`) {
+				t.Fatalf("expected exhausted after revoke, got %s", listAfter.Body.String())
+			}
+			webStatus(t, f.call(0, "POST", "/api/auth/register", map[string]any{
+				"email":      "revoked@example.com",
+				"nickname":   "Revoked",
+				"password":   "ValidPass1!",
+				"invitation": "REVOKE-ME-1",
+			}), 400)
+			var auditCount int
+			if err := f.db.DB.QueryRow(f.db.Bind("SELECT COUNT(*) FROM admin_events WHERE action='invitation.revoke' AND target_id=?"), listData.Codes[0].ID).Scan(&auditCount); err != nil || auditCount != 1 {
+				t.Fatalf("expected invitation.revoke audit event, count=%d err=%v", auditCount, err)
+			}
+		})
+	}
+}
+
+func TestCollectionAddItemAndHomepageFeaturedSourceBothDatabases(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			f := newManagementApp(t, dialect)
+			now := time.Now().Unix()
+			hash1 := strings.Repeat("1", 64)
+			rec1 := "cccccccccccccccccccccccccccccccc"
+			f.exec("INSERT INTO textures(hash,name,kind,model,is_public,deleted) VALUES(?,?,?,?,?,?)", hash1, "col-skin", "skin", "default", true, false)
+			f.exec("INSERT INTO texture_records(record_id,file_hash,owner_id,name,description,kind,model,is_public,deleted,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", rec1, hash1, 1, "Showcase Skin", "", "skin", "default", true, false, now)
+			f.exec("INSERT INTO texture_metadata(record_id,category,tags,review_state,review_reason) VALUES(?,?,?,?,?)", rec1, "", "[]", "approved", "")
+
+			colResp := f.call(3, "POST", "/api/admin/collections", map[string]any{
+				"slug":       "featured-test",
+				"title":      "Featured Test",
+				"isFeatured": true,
+			})
+			webStatus(t, colResp, 201)
+			var created struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(colResp.Body.Bytes(), &created); err != nil || created.ID == "" {
+				t.Fatalf("create collection failed: %s err=%v", colResp.Body.String(), err)
+			}
+
+			// Non-admin forbidden.
+			webStatus(t, f.call(1, "POST", "/api/admin/collections/"+created.ID+"/items", map[string]string{"recordId": rec1}), 403)
+			// Invalid record id rejected.
+			webStatus(t, f.call(3, "POST", "/api/admin/collections/"+created.ID+"/items", map[string]string{"recordId": "invalid"}), 400)
+
+			// First add inserts and sets cover.
+			add1 := f.call(3, "POST", "/api/admin/collections/"+created.ID+"/items", map[string]string{"recordId": rec1})
+			webStatus(t, add1, 200)
+			if !strings.Contains(add1.Body.String(), `"alreadyPresent":false`) {
+				t.Fatalf("expected alreadyPresent:false, got %s", add1.Body.String())
+			}
+
+			// Second add is idempotent.
+			add2 := f.call(3, "POST", "/api/admin/collections/"+created.ID+"/items", map[string]string{"recordId": rec1})
+			webStatus(t, add2, 200)
+			if !strings.Contains(add2.Body.String(), `"alreadyPresent":true`) {
+				t.Fatalf("expected alreadyPresent:true, got %s", add2.Body.String())
+			}
+
+			// adminListCollections returns preview items metadata.
+			listResp := f.call(3, "GET", "/api/admin/collections", nil)
+			webStatus(t, listResp, 200)
+			if !strings.Contains(listResp.Body.String(), `"Showcase Skin"`) || !strings.Contains(listResp.Body.String(), `"fileHash":"`+hash1+`"`) {
+				t.Fatalf("expected item preview in admin collections list, got %s", listResp.Body.String())
+			}
+
+			// Homepage showcase block accepts featured_collections.
+			webStatus(t, f.call(3, "PATCH", "/api/admin/homepage", homepageSettings{
+				Background: homepageBackground{Overlay: 65},
+				Blocks: []homepageBlock{{
+					ID:      "col-showcase",
+					Kind:    "showcase",
+					Enabled: true,
+					Title:   "精选合集",
+					Source:  "featured_collections",
+				}},
+			}), 200)
 		})
 	}
 }

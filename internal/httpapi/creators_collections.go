@@ -50,6 +50,7 @@ func (a *Server) registerCreatorsAndCollections() {
 	a.mux.HandleFunc("GET /api/collections/{slug}", a.getPublicCollection)
 	a.mux.HandleFunc("GET /api/admin/collections", a.adminListCollections)
 	a.mux.HandleFunc("POST /api/admin/collections", a.adminCreateCollection)
+	a.mux.HandleFunc("POST /api/admin/collections/{id}/items", a.adminAddCollectionItem)
 	a.mux.HandleFunc("PATCH /api/admin/collections/{id}", a.adminUpdateCollection)
 	a.mux.HandleFunc("DELETE /api/admin/collections/{id}", a.adminDeleteCollection)
 }
@@ -221,32 +222,133 @@ func (a *Server) adminListCollections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows.Close()
-	// Also attach recordIds for admin editing.
+	// Also attach recordIds and item previews for admin visual editing.
+	type collectionItemPreview struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Kind     string `json:"kind"`
+		Model    string `json:"model"`
+		FileHash string `json:"fileHash"`
+	}
 	type adminCollectionView struct {
 		collectionView
-		RecordIDs []string `json:"recordIds"`
+		RecordIDs []string                `json:"recordIds"`
+		Items     []collectionItemPreview `json:"items"`
 	}
 	out := make([]adminCollectionView, 0, len(items))
 	for _, it := range items {
-		recRows, err := a.s.DB.QueryContext(r.Context(), a.s.Bind("SELECT record_id FROM texture_collection_items WHERE collection_id=? ORDER BY sort_order ASC,added_at DESC"), it.ID)
+		recRows, err := a.s.DB.QueryContext(r.Context(), a.s.Bind(
+			"SELECT ci.record_id,COALESCE(r.name,''),COALESCE(r.kind,''),COALESCE(r.model,''),COALESCE(r.file_hash,'') "+
+				"FROM texture_collection_items ci LEFT JOIN texture_records r ON r.record_id=ci.record_id "+
+				"WHERE ci.collection_id=? ORDER BY ci.sort_order ASC,ci.added_at DESC"), it.ID)
 		if err != nil {
 			failure(w, 503, "暂时无法读取合集明细")
 			return
 		}
 		rids := []string{}
+		previews := []collectionItemPreview{}
 		for recRows.Next() {
-			var rid string
-			if err := recRows.Scan(&rid); err != nil {
+			var p collectionItemPreview
+			if err := recRows.Scan(&p.ID, &p.Name, &p.Kind, &p.Model, &p.FileHash); err != nil {
 				recRows.Close()
 				failure(w, 503, "暂时无法读取合集明细")
 				return
 			}
-			rids = append(rids, rid)
+			rids = append(rids, p.ID)
+			previews = append(previews, p)
 		}
 		recRows.Close()
-		out = append(out, adminCollectionView{collectionView: it, RecordIDs: rids})
+		out = append(out, adminCollectionView{collectionView: it, RecordIDs: rids, Items: previews})
 	}
 	respond(w, 200, map[string]any{"collections": out})
+}
+
+func (a *Server) adminAddCollectionItem(w http.ResponseWriter, r *http.Request) {
+	u, ok := a.adminRequest(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	if !recordIDPattern.MatchString(id) {
+		failure(w, 404, "合集不存在")
+		return
+	}
+	var body struct {
+		RecordID string `json:"recordId"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	rid := strings.TrimSpace(body.RecordID)
+	if !recordIDPattern.MatchString(rid) {
+		failure(w, 400, "材质记录编号无效")
+		return
+	}
+	tx, ok := a.beginAdminWrite(w, r, u)
+	if !ok {
+		return
+	}
+	defer tx.Rollback()
+	var slug, coverID string
+	err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT slug,cover_record_id FROM texture_collections WHERE collection_id=? FOR UPDATE"), id).Scan(&slug, &coverID)
+	if errors.Is(err, sql.ErrNoRows) {
+		failure(w, 404, "合集不存在")
+		return
+	}
+	if err != nil {
+		failure(w, 503, "暂时无法读取合集")
+		return
+	}
+	rids, status, msg := validateCollectionRecordIDs(tx, r, a.s.Bind, []string{rid})
+	if status != 0 || len(rids) == 0 {
+		if status == 0 {
+			status, msg = 400, "材质记录编号无效"
+		}
+		failure(w, status, msg)
+		return
+	}
+	var exists int
+	err = tx.QueryRowContext(r.Context(), a.s.Bind("SELECT 1 FROM texture_collection_items WHERE collection_id=? AND record_id=?"), id, rids[0]).Scan(&exists)
+	if err == nil {
+		respond(w, 200, map[string]any{"collectionId": id, "recordId": rids[0], "alreadyPresent": true})
+		return
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		failure(w, 503, "暂时无法校验合集明细")
+		return
+	}
+	var count int
+	var maxSort int
+	if err := tx.QueryRowContext(r.Context(), a.s.Bind("SELECT COUNT(*),COALESCE(MAX(sort_order),-1) FROM texture_collection_items WHERE collection_id=?"), id).Scan(&count, &maxSort); err != nil {
+		failure(w, 503, "暂时无法校验合集容量")
+		return
+	}
+	if count >= 100 {
+		failure(w, 400, "单个合集最多包含 100 个材质")
+		return
+	}
+	now := time.Now().Unix()
+	if _, err := tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO texture_collection_items(collection_id,record_id,sort_order,added_at) VALUES(?,?,?,?)"), id, rids[0], maxSort+1, now); err != nil {
+		failure(w, 503, "暂时无法添加合集材质")
+		return
+	}
+	nextCover := coverID
+	if nextCover == "" {
+		nextCover = rids[0]
+	}
+	if _, err := tx.ExecContext(r.Context(), a.s.Bind("UPDATE texture_collections SET cover_record_id=?,updated_at=? WHERE collection_id=?"), nextCover, now, id); err != nil {
+		failure(w, 503, "暂时无法更新合集")
+		return
+	}
+	if err := a.s.RecordAdminEvent(r.Context(), tx, u.ID, "collection.update", "collection", id, store.AdminChange{Field: "addItem", Before: "", After: rids[0]}); err != nil {
+		failure(w, 503, "暂时无法记录合集操作")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		failure(w, 503, "暂时无法保存合集材质")
+		return
+	}
+	respond(w, 200, map[string]any{"collectionId": id, "recordId": rids[0], "alreadyPresent": false, "slug": slug})
 }
 
 func validateCollectionRecordIDs(tx *sql.Tx, r *http.Request, bind func(string) string, raw []string) ([]string, int, string) {

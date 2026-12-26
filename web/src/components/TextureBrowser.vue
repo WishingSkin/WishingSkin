@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { feedbackRef, confirmAction } from '../feedback'
+import { feedbackRef, confirmAction, toast } from '../feedback'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import CharacterViewer from './CharacterViewer.vue'
+import HeadCommandPanel from './HeadCommandPanel.vue'
 import ModelThumbnail from './ModelThumbnail.vue'
 import AppModal from './AppModal.vue'
 import ApplyTextureDialog from './ApplyTextureDialog.vue'
@@ -14,7 +15,7 @@ import type { LibraryRecord, TextureRecord } from '../textureTypes'
 import type { UserPluginEntry, UserPluginFrontend } from '../pluginModel'
 import { locale, t } from '../i18n'
 
-const props = defineProps<{ mode: 'library' | 'wardrobe'; csrfToken: string; detailId?: string; wardrobe: LibraryRecord[]; wardrobeBusy: boolean; wardrobeError: string; textureActions?: { plugin: UserPluginEntry; frontend: UserPluginFrontend }[] }>()
+const props = defineProps<{ mode: 'library' | 'wardrobe'; csrfToken: string; isAdmin?: boolean; detailId?: string; wardrobe: LibraryRecord[]; wardrobeBusy: boolean; wardrobeError: string; textureActions?: { plugin: UserPluginEntry; frontend: UserPluginFrontend }[] }>()
 const emit = defineEmits<{ changed: []; refresh: []; wear: [texture: LibraryRecord]; openDetail: [id: string]; openCreator: [id: string]; openCollections: []; login: []; upload: []; expired: []; pluginAction: [item: { plugin: UserPluginEntry; frontend: UserPluginFrontend; texture: TextureRecord }] }>()
 const records = ref<LibraryRecord[]>([])
 const loading = ref(false)
@@ -201,6 +202,51 @@ async function change(method: 'PUT' | 'PATCH' | 'DELETE') {
 }
 
 const likeBusy = ref(false)
+const adminCollections = ref<{ id: string; title: string; slug: string }[]>([])
+const adminCollectionsLoaded = ref(false)
+const adminCollectionId = ref('')
+const adminCollectionBusy = ref(false)
+const adminCollectionOpen = ref(false)
+
+async function toggleAdminCollectionPicker() {
+  adminCollectionOpen.value = !adminCollectionOpen.value
+  if (!adminCollectionOpen.value || adminCollectionsLoaded.value || !props.isAdmin) return
+  try {
+    const res = await fetch('/api/admin/collections', { credentials: 'same-origin' })
+    if (res.status === 401) { emit('expired'); return }
+    if (!res.ok) { toast('暂时无法读取合集列表', 'error'); return }
+    const data = await res.json() as { collections?: { id: string; title: string; slug: string }[] }
+    adminCollections.value = data.collections || []
+    adminCollectionsLoaded.value = true
+    if (!adminCollectionId.value && adminCollections.value.length) {
+      adminCollectionId.value = adminCollections.value[0]!.id
+    }
+  } catch {
+    toast('暂时无法读取合集列表', 'error')
+  }
+}
+
+async function addSelectedToCollection() {
+  const item = selected.value
+  if (!item || !adminCollectionId.value || adminCollectionBusy.value || !props.isAdmin) return
+  adminCollectionBusy.value = true
+  try {
+    const res = await fetch(`/api/admin/collections/${encodeURIComponent(adminCollectionId.value)}/items`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': props.csrfToken },
+      body: JSON.stringify({ recordId: item.id }),
+    })
+    if (res.status === 401) { emit('expired'); return }
+    const data = await res.json().catch(() => ({})) as { alreadyPresent?: boolean; error?: string }
+    if (!res.ok) { toast(data.error || '暂时无法加入合集', 'error'); return }
+    toast(data.alreadyPresent ? '该材质已在所选合集中。' : '已加入合集。')
+  } catch {
+    toast('暂时无法加入合集', 'error')
+  } finally {
+    adminCollectionBusy.value = false
+  }
+}
 const sortPresets = [
   { value: 'trending', label: '近期热门' },
   { value: 'newest', label: '最新上传' },
@@ -313,6 +359,17 @@ onBeforeUnmount(() => { active = false; request?.abort(); detailRequest?.abort()
             <template v-if="mode === 'wardrobe'"><form class="inline-form" @submit.prevent="change('PATCH')"><label for="wardrobe-alias">{{ t("衣柜名称") }}</label><div class="inline-controls"><input id="wardrobe-alias" v-model="alias" maxlength="255" required :disabled="busy" /><button type="submit" class="secondary-button" :disabled="busy || alias.trim() === selected.displayName">{{ t("保存名称") }}</button></div></form><button class="danger-button wardrobe-remove" type="button" :disabled="busy" @click="change('DELETE')">{{ t("移出衣柜") }}</button></template>
           </div>
           <details :key="selected.id" class="texture-sources" :open="fallback === selected.id"><summary>{{ t("PNG 材质与下载") }}</summary><div class="texture-preview checkerboard"><img v-if="!failedImages.includes(selected.fileHash)" :src="`/textures/${selected.fileHash}`" :alt="t('“{name}”的 PNG 材质平面图', { name: label(selected) })" @error="failedImages.push(selected.fileHash)" /><p v-else class="texture-placeholder">{{ t("材质预览加载失败，可尝试下载或刷新列表。") }}</p></div><a class="download-link material-download" :href="`/textures/${selected.fileHash}`" :download="`${label(selected)}.png`">{{ t("下载 PNG") }}</a></details>
+          <HeadCommandPanel v-if="selected.kind === 'skin'" :skin-hash="selected.fileHash" />
+          <div v-if="mode === 'library' && isAdmin && selected.public && csrfToken" class="admin-quick-collection">
+            <button type="button" class="secondary-button" :disabled="adminCollectionBusy" @click="toggleAdminCollectionPicker">{{ t('加入合集') }}</button>
+            <template v-if="adminCollectionOpen">
+              <select v-if="adminCollections.length" v-model="adminCollectionId" :disabled="adminCollectionBusy" :aria-label="t('选择合集')">
+                <option v-for="col in adminCollections" :key="col.id" :value="col.id">{{ col.title }}</option>
+              </select>
+              <span v-else class="password-rule">{{ t('暂无精选合集') }}</span>
+              <button v-if="adminCollections.length" type="button" class="primary-button" :disabled="adminCollectionBusy || !adminCollectionId" @click="addSelectedToCollection">{{ t('确认加入') }}</button>
+            </template>
+          </div>
           <button class="primary-button material-wear" type="button" :disabled="busy" @click="csrfToken ? applying = selected : emit('login')">{{ t("应用到角色") }}</button>
           <div v-if="csrfToken && textureActions?.filter(item => !item.frontend.kinds?.length || item.frontend.kinds.includes(selected!.kind)).length" class="texture-plugin-actions">
             <span class="texture-plugin-actions-label">{{ t('更多工具') }}</span>
