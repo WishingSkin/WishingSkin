@@ -35,6 +35,7 @@ export interface PluginManifest {
   description?: string
   origin?: string
   external?: boolean
+  removable?: boolean
   signedOfficial?: boolean
   hooks?: string[]
   userFrontends?: UserPluginFrontend[]
@@ -98,6 +99,7 @@ export function normalizePluginManifests(value: unknown): PluginManifest[] {
     description: typeof item.description === 'string' ? item.description : undefined,
     origin: item.origin === 'community' ? 'community' : 'official',
     external: item.external === true,
+    removable: item.removable === true,
     signedOfficial: item.signedOfficial === true,
     hooks: Array.isArray(item.hooks) ? item.hooks.filter((h): h is string => typeof h === 'string') : [],
     userFrontends: normalizeUserFrontends(item.userFrontends),

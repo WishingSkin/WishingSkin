@@ -95,11 +95,14 @@ interface GeneratedPointCodes {
 }
 
 const count = ref(10)
+const createType = ref<'random' | 'custom'>('random')
+const customCode = ref('')
 const codePoints = ref(50)
 const codeNote = ref('')
 const codeMode = ref<'single' | 'custom'>('single')
 const maxUses = ref(5)
 const hours = ref(72)
+const customCodePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{3,31}$/
 const codeBusy = ref(false)
 const codesLoading = ref(false)
 const recentCodes = ref<PointCodeItem[]>([])
@@ -149,18 +152,27 @@ async function generateCodes() {
   if (codeBusy.value || busy.value) return
   error.value = ''
   message.value = ''
-  if (!Number.isInteger(count.value) || count.value < 1 || count.value > 100) {
-    error.value = '批量数量须为 1–100'
-    return
-  }
   if (!Number.isInteger(codePoints.value) || codePoints.value < 1 || codePoints.value > 1000000000) {
     error.value = '每码积分须为 1–1000000000 的整数'
     return
   }
   const payload: Record<string, unknown> = {
-    count: count.value,
     points: codePoints.value,
     note: codeNote.value.trim(),
+  }
+  if (createType.value === 'custom') {
+    const normalizedCustom = customCode.value.trim()
+    if (!customCodePattern.test(normalizedCustom)) {
+      error.value = '自定义积分码须为 4–32 位英文字母、数字、连字符或下划线，且以字母或数字开头'
+      return
+    }
+    payload.customCode = normalizedCustom
+  } else {
+    if (!Number.isInteger(count.value) || count.value < 1 || count.value > 100) {
+      error.value = '批量数量须为 1–100'
+      return
+    }
+    payload.count = count.value
   }
   if (codeMode.value === 'custom') {
     if (!Number.isInteger(maxUses.value) || maxUses.value < 1 || maxUses.value > 10000) {
@@ -199,6 +211,7 @@ async function generateCodes() {
       expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : 0,
       note: data.note || '',
     }
+    if (createType.value === 'custom') customCode.value = ''
     message.value = '活动积分码已生成，可随时从服务器重复导出。'
     await loadCodes()
     await nextTick()
@@ -299,17 +312,26 @@ onMounted(loadCodes)
 
       <form v-if="rules.enabled" class="settings-form plugin-generation" @submit.prevent="generateCodes">
         <fieldset :disabled="codeBusy || busy">
-          <h4>{{ t('批量生成') }}</h4>
+          <h4>{{ t('生成积分码') }}</h4>
+          <fieldset class="invitation-mode">
+            <legend>{{ t('创建方式') }}</legend>
+            <div class="segmented">
+              <label><input v-model="createType" type="radio" name="point-code-create-type" value="random" />{{ t('随机批量生成') }}</label>
+              <label><input v-model="createType" type="radio" name="point-code-create-type" value="custom" />{{ t('自定义积分码') }}</label>
+            </div>
+          </fieldset>
           <div class="settings-grid">
-            <label class="binding-field"><span>{{ t('生成数量') }}</span><input v-model.number="count" type="number" min="1" max="100" step="1" required /></label>
+            <label v-if="createType === 'random'" class="binding-field"><span>{{ t('生成数量') }}</span><input v-model.number="count" type="number" min="1" max="100" step="1" required /></label>
+            <label v-else class="binding-field"><span>{{ t('自定义积分码') }}</span><input v-model="customCode" maxlength="32" autocomplete="off" spellcheck="false" :placeholder="t('例如：VIP2026')" required /></label>
             <label class="binding-field"><span>{{ t('每码积分') }}</span><input v-model.number="codePoints" type="number" min="1" max="1000000000" step="1" required /></label>
           </div>
+          <p v-if="createType === 'custom'" class="password-rule">{{ t('4–32 位英文字母、数字、连字符（-）或下划线（_），须以字母或数字开头，兑换时不区分大小写。') }}</p>
           <label class="binding-field"><span>{{ t('活动备注（可选）') }}</span><input v-model="codeNote" maxlength="48" :placeholder="t('例如：周年庆活动')" /></label>
           <fieldset class="invitation-mode">
             <legend>{{ t('生成规则') }}</legend>
             <div class="segmented">
               <label><input v-model="codeMode" type="radio" name="point-code-mode" value="single" />{{ t('单次永久') }}</label>
-              <label><input v-model="codeMode" type="radio" name="point-code-mode" value="custom" />{{ t('自定义') }}</label>
+              <label><input v-model="codeMode" type="radio" name="point-code-mode" value="custom" />{{ t('自定义次数与有效期') }}</label>
             </div>
           </fieldset>
           <div v-if="codeMode === 'custom'" class="invitation-custom">

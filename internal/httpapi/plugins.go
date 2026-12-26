@@ -68,6 +68,7 @@ func (a *Server) adminPlugins(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.dynamic != nil {
 			if installed, exists := a.dynamic.Get(state.Manifest.ID); exists {
+				item["removable"] = true
 				item["signedOfficial"] = installed.SignedOfficial
 				item["hooks"] = slices.Clone(installed.Package.Hooks)
 				item["userFrontends"] = slices.Clone(installed.Package.UserFrontends)

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -116,30 +117,58 @@ func (a *Server) updateInvitationPlugin(w http.ResponseWriter, r *http.Request) 
 func (a *Server) createInvitationBatch(w http.ResponseWriter, r *http.Request) {
 	a.generateInvitations(w, r, true)
 }
+var customCodePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{3,31}$`)
+
+func normalizeCustomCode(raw string) (string, bool) {
+	code := strings.TrimSpace(raw)
+	if !customCodePattern.MatchString(code) {
+		return "", false
+	}
+	return code, true
+}
+
 func (a *Server) generateInvitations(w http.ResponseWriter, r *http.Request, batch bool) {
 	u, ok := a.adminRequest(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Count     *int  `json:"count"`
-		MaxUses   *int  `json:"maxUses"`
-		Uses      *int  `json:"uses"`
-		Hours     *int  `json:"hours"`
-		Permanent *bool `json:"permanent"`
+		Count      *int   `json:"count"`
+		MaxUses    *int   `json:"maxUses"`
+		Uses       *int   `json:"uses"`
+		Hours      *int   `json:"hours"`
+		Permanent  *bool  `json:"permanent"`
+		CustomCode string `json:"customCode"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
+	customRaw := strings.TrimSpace(body.CustomCode)
+	isCustom := customRaw != ""
+	customCode := ""
 	count := 0
-	if body.Count != nil {
-		count = *body.Count
-	} else if !batch {
+	if isCustom {
+		if body.Count != nil && *body.Count != 1 {
+			failure(w, 400, "自定义邀请码每次仅可创建 1 个")
+			return
+		}
+		var valid bool
+		customCode, valid = normalizeCustomCode(customRaw)
+		if !valid {
+			failure(w, 400, "自定义邀请码须为 4–32 位英文字母、数字、连字符或下划线，且以字母或数字开头")
+			return
+		}
 		count = 1
-	}
-	if count < 1 || count > 100 || !batch && count != 1 {
-		failure(w, 400, "批量数量须为 1–100")
-		return
+	} else {
+		if body.Count != nil {
+			count = *body.Count
+		} else if !batch {
+			count = 1
+		}
+		if count < 1 || count > 100 || !batch && count != 1 {
+			failure(w, 400, "批量数量须为 1–100")
+			return
+		}
 	}
 	maxUses, hours := 1, 0
 	if body.Uses != nil {
@@ -189,11 +218,18 @@ func (a *Server) generateInvitations(w http.ResponseWriter, r *http.Request, bat
 	if hours > 0 {
 		expiresAt = generatedAt + int64(hours)*3600
 	}
+	conflict := false
 	for range count {
-		code, e := secret()
-		if e != nil {
-			err = e
-			break
+		var code string
+		if isCustom {
+			code = customCode
+		} else {
+			var e error
+			code, e = secret()
+			if e != nil {
+				err = e
+				break
+			}
 		}
 		sealed, sealErr := securebox.Seal(a.cfg.SettingsKey, code, "wishingskin:invitation_code:v1")
 		if sealErr != nil {
@@ -202,16 +238,31 @@ func (a *Server) generateInvitations(w http.ResponseWriter, r *http.Request, bat
 		}
 		_, err = tx.ExecContext(r.Context(), a.s.Bind("INSERT INTO invitation_codes(code_hash,expires_at,remaining_uses,encrypted_code,generated_at) VALUES(?,?,?,?,?)"), tokenHash(code), expiresAt, maxUses, sealed, generatedAt)
 		if err != nil {
+			if uniqueViolation(err) {
+				conflict = true
+			}
 			break
 		}
 		codes = append(codes, code)
 	}
+	if conflict {
+		failure(w, 409, "该邀请码已存在")
+		return
+	}
 	if err == nil {
 		target := "batch"
-		if !batch {
+		if !batch || isCustom {
 			target = tokenHash(codes[0])
 		}
-		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "invitation.create", "invitation", target, store.AdminChange{Field: "count", After: strconv.Itoa(count)}, store.AdminChange{Field: "maxUses", After: strconv.Itoa(maxUses)}, store.AdminChange{Field: "hours", After: strconv.Itoa(hours)})
+		changes := []store.AdminChange{
+			{Field: "count", After: strconv.Itoa(count)},
+			{Field: "maxUses", After: strconv.Itoa(maxUses)},
+			{Field: "hours", After: strconv.Itoa(hours)},
+		}
+		if isCustom {
+			changes = append(changes, store.AdminChange{Field: "custom", After: "true"})
+		}
+		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "invitation.create", "invitation", target, changes...)
 	}
 	if err == nil {
 		err = tx.Commit()

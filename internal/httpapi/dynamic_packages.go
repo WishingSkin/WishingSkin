@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"github.com/WishingSkin/WishingSkin/internal/runtimeplugin"
+	"github.com/WishingSkin/WishingSkin/internal/store"
 )
 
 var errPluginUpgradePending = errors.New("plugin upgrade pending")
@@ -454,6 +456,18 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	keepConfig := true
+	if rawKeep := strings.TrimSpace(r.URL.Query().Get("keepConfig")); rawKeep != "" {
+		switch rawKeep {
+		case "true":
+			keepConfig = true
+		case "false":
+			keepConfig = false
+		default:
+			failure(w, 400, "参数 keepConfig 无效")
+			return
+		}
+	}
 	a.dynamicMu.Lock()
 	defer a.dynamicMu.Unlock()
 	id := r.PathValue("id")
@@ -495,14 +509,33 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = a.putPluginEnabled(r.Context(), tx, id, item.Package.Manifest.Version, false); err == nil {
-		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM plugin_event_deliveries WHERE plugin_id=? AND state='pending'"), id)
-	}
-	if err == nil {
-		_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE webhook_subscriptions SET enabled=FALSE WHERE plugin_id=?"), id)
-	}
-	if err == nil {
-		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM webhook_deliveries WHERE state<>'delivered' AND subscription_id IN (SELECT id FROM webhook_subscriptions WHERE plugin_id=?)"), id)
+	if keepConfig {
+		if err = a.putPluginEnabled(r.Context(), tx, id, item.Package.Manifest.Version, false); err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM plugin_event_deliveries WHERE plugin_id=? AND state='pending'"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("UPDATE webhook_subscriptions SET enabled=FALSE WHERE plugin_id=?"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM webhook_deliveries WHERE state<>'delivered' AND subscription_id IN (SELECT id FROM webhook_subscriptions WHERE plugin_id=?)"), id)
+		}
+	} else {
+		_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM plugin_data WHERE plugin_id=?"), id)
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM plugin_event_deliveries WHERE plugin_id=?"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM webhook_deliveries WHERE subscription_id IN (SELECT id FROM webhook_subscriptions WHERE plugin_id=?)"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM webhook_subscriptions WHERE plugin_id=?"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM plugins WHERE plugin_id=?"), id)
+		}
+		if err == nil {
+			_, err = tx.ExecContext(r.Context(), a.s.Bind("DELETE FROM settings WHERE setting_key=?"), dynamicCheckpointKey(id))
+		}
 	}
 	if err == nil {
 		var rows *sql.Rows
@@ -530,7 +563,7 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err == nil {
-		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "plugin.uninstall", "plugin", id)
+		err = a.s.RecordAdminEvent(r.Context(), tx, u.ID, "plugin.uninstall", "plugin", id, store.AdminChange{Field: "keepConfig", After: strconv.FormatBool(keepConfig)})
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -547,7 +580,7 @@ func (a *Server) removeDynamicPackage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.unregisterDynamicContributions(id)
 	a.plugins.Remove(id)
-	respond(w, 200, map[string]bool{"removed": true})
+	respond(w, 200, map[string]bool{"removed": true, "configKept": keepConfig})
 }
 
 func (a *Server) recordDynamicEvent(ctx context.Context, actor int64, action, id string) error {

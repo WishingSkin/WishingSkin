@@ -25,9 +25,12 @@ const options = ref<InvitationOptions | null>(null)
 const enabled = ref(false)
 const required = ref(false)
 const count = ref(10)
+const createType = ref<'random' | 'custom'>('random')
+const customCode = ref('')
 const mode = ref<'single' | 'custom'>('single')
 const maxUses = ref(5)
 const hours = ref(72)
+const customCodePattern = /^[A-Za-z0-9][A-Za-z0-9_-]{3,31}$/
 const result = ref<GeneratedResult | null>(null)
 const resultRef = ref<HTMLElement | null>(null)
 const loading = ref(false)
@@ -79,13 +82,21 @@ async function submit(generate: boolean) {
   if (!generate) {
     bodyPayload = { enabled: enabled.value, required: required.value }
   } else {
-    if (!Number.isInteger(count.value) || count.value < 1 || count.value > 100) {
-      error.value = '批量数量须为 1–100'
-      return
-    }
-    if (mode.value === 'single') {
-      bodyPayload = { count: count.value }
+    if (createType.value === 'custom') {
+      const normalizedCustom = customCode.value.trim()
+      if (!customCodePattern.test(normalizedCustom)) {
+        error.value = '自定义邀请码须为 4–32 位英文字母、数字、连字符或下划线，且以字母或数字开头'
+        return
+      }
+      bodyPayload = { customCode: normalizedCustom }
     } else {
+      if (!Number.isInteger(count.value) || count.value < 1 || count.value > 100) {
+        error.value = '批量数量须为 1–100'
+        return
+      }
+      bodyPayload = { count: count.value }
+    }
+    if (mode.value === 'custom') {
       if (!Number.isInteger(maxUses.value) || maxUses.value < 1 || maxUses.value > 1000) {
         error.value = '每码可用次数须为 1–1000 的整数'
         return
@@ -94,7 +105,8 @@ async function submit(generate: boolean) {
         error.value = '有效时长须为 0–8760 小时的整数'
         return
       }
-      bodyPayload = { count: count.value, maxUses: maxUses.value, hours: hours.value }
+      bodyPayload.maxUses = maxUses.value
+      bodyPayload.hours = hours.value
     }
   }
   busy.value = true
@@ -122,6 +134,7 @@ async function submit(generate: boolean) {
         maxUses: data.maxUses ?? data.remainingUses ?? (mode.value === 'single' ? 1 : maxUses.value),
         expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : 0,
       }
+      if (createType.value === 'custom') customCode.value = ''
       message.value = '邀请码已生成，可随时从服务器重复导出。'
       await load()
       await nextTick()
@@ -194,15 +207,29 @@ onMounted(load)
 
       <form v-if="options.enabled" class="settings-form plugin-generation" @submit.prevent="submit(true)">
         <fieldset :disabled="busy">
-          <h3>{{ t('批量生成') }}</h3>
-          <div class="settings-grid">
+          <h3>{{ t('生成邀请码') }}</h3>
+          <fieldset class="invitation-mode">
+            <legend>{{ t('创建方式') }}</legend>
+            <div class="segmented">
+              <label><input v-model="createType" type="radio" name="invitation-create-type" value="random" />{{ t('随机批量生成') }}</label>
+              <label><input v-model="createType" type="radio" name="invitation-create-type" value="custom" />{{ t('自定义邀请码') }}</label>
+            </div>
+          </fieldset>
+          <div v-if="createType === 'random'" class="settings-grid">
             <label class="binding-field"><span>{{ t('生成数量') }}</span><input v-model.number="count" type="number" min="1" max="100" step="1" required /></label>
+          </div>
+          <div v-else class="settings-grid">
+            <label class="binding-field">
+              <span>{{ t('自定义邀请码') }}</span>
+              <input v-model="customCode" maxlength="32" autocomplete="off" spellcheck="false" :placeholder="t('例如：WELCOME-2026')" required />
+            </label>
+            <p class="password-rule">{{ t('4–32 位英文字母、数字、连字符（-）或下划线（_），须以字母或数字开头（区分大小写）。') }}</p>
           </div>
           <fieldset class="invitation-mode">
             <legend>{{ t('生成规则') }}</legend>
             <div class="segmented">
               <label><input v-model="mode" type="radio" name="invitation-mode" value="single" />{{ t('单次永久') }}</label>
-              <label><input v-model="mode" type="radio" name="invitation-mode" value="custom" />{{ t('自定义') }}</label>
+              <label><input v-model="mode" type="radio" name="invitation-mode" value="custom" />{{ t('自定义次数与有效期') }}</label>
             </div>
           </fieldset>
           <div v-if="mode === 'custom'" class="invitation-custom">

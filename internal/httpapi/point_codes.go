@@ -37,6 +37,16 @@ func normalizePointCode(raw string) (string, bool) {
 	return code.String(), code.Len() == 20
 }
 
+func pointCodeHash(raw string) (string, bool) {
+	if norm, ok := normalizePointCode(raw); ok {
+		return tokenHash(norm), true
+	}
+	if custom, ok := normalizeCustomCode(raw); ok {
+		return tokenHash("custom:" + strings.ToUpper(custom)), true
+	}
+	return "", false
+}
+
 type pointCode struct {
 	ID            string `json:"id"`
 	Code          string `json:"code"`
@@ -129,17 +139,36 @@ func (a *Server) createPointCodes(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	body := struct {
-		Count   int    `json:"count"`
-		Points  int64  `json:"points"`
-		MaxUses int    `json:"maxUses"`
-		Hours   int    `json:"hours"`
-		Note    string `json:"note"`
+		Count      int    `json:"count"`
+		Points     int64  `json:"points"`
+		MaxUses    int    `json:"maxUses"`
+		Hours      int    `json:"hours"`
+		Note       string `json:"note"`
+		CustomCode string `json:"customCode"`
 	}{MaxUses: 1}
 	if !decode(w, r, &body) {
 		return
 	}
+	customRaw := strings.TrimSpace(body.CustomCode)
+	isCustom := customRaw != ""
+	customCode := ""
+	if isCustom {
+		if body.Count == 0 {
+			body.Count = 1
+		}
+		if body.Count != 1 {
+			failure(w, 400, "自定义积分码每次仅可创建 1 个")
+			return
+		}
+		var valid bool
+		customCode, valid = normalizeCustomCode(customRaw)
+		if !valid {
+			failure(w, 400, "自定义积分码须为 4–32 位英文字母、数字、连字符或下划线，且以字母或数字开头")
+			return
+		}
+	}
 	note := strings.TrimSpace(body.Note)
-	if body.Count < 1 || body.Count > 100 || body.Points < 1 || body.Points > 1_000_000_000 || body.MaxUses < 1 || body.MaxUses > 10000 || body.Hours < 0 || body.Hours > 8760 || utf8.RuneCountInString(note) > 48 || strings.ContainsAny(body.Note, "\r\n") {
+	if (!isCustom && (body.Count < 1 || body.Count > 100)) || body.Points < 1 || body.Points > 1_000_000_000 || body.MaxUses < 1 || body.MaxUses > 10000 || body.Hours < 0 || body.Hours > 8760 || utf8.RuneCountInString(note) > 48 || strings.ContainsAny(body.Note, "\r\n") {
 		failure(w, 400, "积分码数量、积分、次数、有效期或备注无效")
 		return
 	}
@@ -164,28 +193,46 @@ func (a *Server) createPointCodes(w http.ResponseWriter, r *http.Request) {
 		expires = now.Add(time.Duration(body.Hours) * time.Hour).Unix()
 	}
 	codes := make([]string, 0, body.Count)
-	for range body.Count {
-		var raw [20]byte
-		if _, err := rand.Read(raw[:]); err != nil {
-			failure(w, 503, "暂时无法生成积分码")
-			return
-		}
-		for index, value := range raw {
-			raw[index] = pointCodeAlphabet[int(value)%len(pointCodeAlphabet)]
-		}
-		normalized := string(raw[:])
-		code := strings.Join([]string{normalized[:4], normalized[4:8], normalized[8:12], normalized[12:16], normalized[16:]}, "-")
-		sealed, err := securebox.Seal(a.cfg.SettingsKey, code, pointCodePurpose)
+	if isCustom {
+		codeHash, _ := pointCodeHash(customCode)
+		sealed, err := securebox.Seal(a.cfg.SettingsKey, customCode, pointCodePurpose)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, a.s.Bind("INSERT INTO point_codes(code_hash,encrypted_code,points,max_uses,remaining_uses,expires_at,note,created_at) VALUES(?,?,?,?,?,?,?,?)"), tokenHash(normalized), sealed, body.Points, body.MaxUses, body.MaxUses, expires, note, now.Unix())
+			_, err = tx.ExecContext(ctx, a.s.Bind("INSERT INTO point_codes(code_hash,encrypted_code,points,max_uses,remaining_uses,expires_at,note,created_at) VALUES(?,?,?,?,?,?,?,?)"), codeHash, sealed, body.Points, body.MaxUses, body.MaxUses, expires, note, now.Unix())
 		}
 		if err != nil {
+			if uniqueViolation(err) {
+				failure(w, 409, "该积分码已存在")
+				return
+			}
 			failure(w, 503, "暂时无法生成积分码")
 			return
 		}
-		codes = append(codes, code)
+		codes = append(codes, customCode)
+		a.auditJSON(ctx, "pointCode", nil, map[string]any{"count": 1, "points": body.Points, "maxUses": body.MaxUses, "hours": body.Hours, "note": note, "custom": true})
+	} else {
+		for range body.Count {
+			var raw [20]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				failure(w, 503, "暂时无法生成积分码")
+				return
+			}
+			for index, value := range raw {
+				raw[index] = pointCodeAlphabet[int(value)%len(pointCodeAlphabet)]
+			}
+			normalized := string(raw[:])
+			code := strings.Join([]string{normalized[:4], normalized[4:8], normalized[8:12], normalized[12:16], normalized[16:]}, "-")
+			sealed, err := securebox.Seal(a.cfg.SettingsKey, code, pointCodePurpose)
+			if err == nil {
+				_, err = tx.ExecContext(ctx, a.s.Bind("INSERT INTO point_codes(code_hash,encrypted_code,points,max_uses,remaining_uses,expires_at,note,created_at) VALUES(?,?,?,?,?,?,?,?)"), tokenHash(normalized), sealed, body.Points, body.MaxUses, body.MaxUses, expires, note, now.Unix())
+			}
+			if err != nil {
+				failure(w, 503, "暂时无法生成积分码")
+				return
+			}
+			codes = append(codes, code)
+		}
+		a.auditJSON(ctx, "pointCode", nil, map[string]any{"count": body.Count, "points": body.Points, "maxUses": body.MaxUses, "hours": body.Hours, "note": note})
 	}
-	a.auditJSON(ctx, "pointCode", nil, map[string]any{"count": body.Count, "points": body.Points, "maxUses": body.MaxUses, "hours": body.Hours, "note": note})
 	if err := a.s.RecordAdminEvent(ctx, tx, user.ID, "points.code.create", "point_code", "batch"); err != nil || tx.Commit() != nil {
 		failure(w, 503, "暂时无法保存积分码")
 		return
@@ -309,12 +356,11 @@ func (a *Server) redeemPointCode(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	normalized, ok := normalizePointCode(body.Code)
+	hash, ok := pointCodeHash(body.Code)
 	if !ok {
 		failure(w, 404, "积分码无效")
 		return
 	}
-	hash := tokenHash(normalized)
 	ctx := r.Context()
 	tx, err := a.s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
