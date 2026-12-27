@@ -8,9 +8,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -258,18 +255,11 @@ func buildPluginWithThemesArchive(t *testing.T, pkg rp.Package, executable strin
 }
 
 func TestDynamicPluginThemeUpgradeCapacityAndUninstallBothDatabases(t *testing.T) {
-	exe := filepath.Join(t.TempDir(), "echo")
+	exeName := "v2harness"
 	if runtime.GOOS == "windows" {
-		exe += ".exe"
+		exeName += ".exe"
 	}
-	cmd := exec.Command("go", "build", "-o", exe, "../runtimeplugin/testdata/echo")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build echo fixture: %v %s", err, out)
-	}
-	binary, err := os.ReadFile(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	binary := compileV2HarnessBinary(t)
 
 	makeThemeZip := func(id, name string) []byte {
 		return buildTestThemeZIP(t, ThemePackManifest{
@@ -297,11 +287,11 @@ func TestDynamicPluginThemeUpgradeCapacityAndUninstallBothDatabases(t *testing.T
 					Permissions:       []string{"routes.admin", "themes"},
 				},
 				Protocol:    2,
-				Executables: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: filepath.Base(exe)},
+				Executables: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: exeName},
 				Routes:      []rp.Route{{Method: "POST", Path: "/data", Access: "admin"}},
 				Themes:      []sdk.ThemeContribution{{ID: "plug.v1", Path: "themes/v1.wstheme.zip"}},
 			}
-			arcV1 := buildPluginWithThemesArchive(t, pkgV1, filepath.Base(exe), binary, map[string][]byte{
+			arcV1 := buildPluginWithThemesArchive(t, pkgV1, exeName, binary, map[string][]byte{
 				"themes/v1.wstheme.zip": makeThemeZip("plug.v1", "Plug V1"),
 			})
 			webStatus(t, postPluginTestPackage(f, "/api/admin/plugin-packages/install", bytes.NewReader(arcV1), rp.Digest(arcV1), pkgV1.Manifest.Permissions), 200)
@@ -323,7 +313,7 @@ func TestDynamicPluginThemeUpgradeCapacityAndUninstallBothDatabases(t *testing.T
 			pkgV2 := pkgV1
 			pkgV2.Manifest.Version = "2.0.0"
 			pkgV2.Themes = []sdk.ThemeContribution{{ID: "plug.v2", Path: "themes/v2.wstheme.zip"}}
-			arcV2 := buildPluginWithThemesArchive(t, pkgV2, filepath.Base(exe), binary, map[string][]byte{
+			arcV2 := buildPluginWithThemesArchive(t, pkgV2, exeName, binary, map[string][]byte{
 				"themes/v2.wstheme.zip": makeThemeZip("plug.v2", "Plug V2"),
 			})
 			webStatus(t, postPluginTestPackage(f, "/api/admin/plugin-packages/install", bytes.NewReader(arcV2), rp.Digest(arcV2), pkgV2.Manifest.Permissions), 200)
