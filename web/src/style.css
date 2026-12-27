@@ -586,8 +586,6 @@ button[data-dirty]::after{content:"";position:absolute;top:50%;right:9px;width:6
 .topbar-nav{display:flex;align-items:center;gap:6px;padding-left:18px;border-left:1px solid var(--border);min-width:0}
 @media(max-width:800px){.topbar{height:64px;min-height:64px}.app-shell{--topbar-height:64px}.workspace-layout{min-height:calc(100vh - 64px)}.topbar-start{gap:12px}.topbar-nav{padding-left:12px;gap:4px}}
 @media(max-width:560px){.topbar{height:64px;min-height:64px}.topbar-start{gap:8px}.topbar-nav{padding-left:0;border-left:0;gap:4px;flex-shrink:0}.topbar .brand{flex:0 1 auto}}
-:root[data-wallpaper="1"] :is(.topbar,.sidebar){background:color-mix(in srgb,var(--panel) 84%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.12);backdrop-filter:blur(14px) saturate(1.12)}
-@media(prefers-reduced-transparency:reduce){:root[data-wallpaper="1"] :is(.topbar,.sidebar){background:var(--panel);-webkit-backdrop-filter:none;backdrop-filter:none}}
 :root[data-font-pixel="1"]{font-synthesis:none;-webkit-font-smoothing:none;text-rendering:optimizeSpeed}
 :root[data-font-pixel="1"][data-wallpaper="1"] :is(h1,h2,h3,.brand-name,.homepage-lead,.topbar-link,.nav-button){text-shadow:0 1px 2px color-mix(in srgb,var(--panel) 72%,transparent)}
 :where(select,textarea){font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--border);border-radius:var(--radius-control)}

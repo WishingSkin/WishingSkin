@@ -487,16 +487,8 @@ function siteTheme() {
   document.documentElement.dataset.surface = surface
   const opacity = site.value.appearance.surfaceOpacity
   const blur = site.value.appearance.surfaceBlur
-  const minWallpaperOpacity = isPixelFont.value ? 85 : 82
-  if (surface === 'translucent' || surface === 'glass') {
-    if (opacity && opacity >= 35 && opacity <= 98) {
-      const effectiveOpacity = hasWallpaper.value ? Math.max(opacity, minWallpaperOpacity) : opacity
-      document.documentElement.style.setProperty('--surface-opacity', `${effectiveOpacity}%`)
-    } else if (hasWallpaper.value) {
-      document.documentElement.style.setProperty('--surface-opacity', `${minWallpaperOpacity}%`)
-    } else {
-      document.documentElement.style.removeProperty('--surface-opacity')
-    }
+  if ((surface === 'translucent' || surface === 'glass') && opacity && opacity >= 35 && opacity <= 98) {
+    document.documentElement.style.setProperty('--surface-opacity', `${opacity}%`)
   } else {
     document.documentElement.style.removeProperty('--surface-opacity')
   }

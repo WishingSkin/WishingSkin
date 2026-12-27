@@ -41,7 +41,17 @@ function cloneDraft() {
 const draft = ref(cloneDraft())
 const saved = ref(settingsSnapshot(draft.value))
 const dirty = computed(() => settingsSnapshot(draft.value) !== saved.value)
+const committedSurface = ref({
+  surfaceEffect: props.appearance.surfaceEffect || 'solid',
+  surfaceOpacity: props.appearance.surfaceOpacity || 0,
+  surfaceBlur: props.appearance.surfaceBlur || 0,
+})
 watch(() => props.appearance, () => {
+  committedSurface.value = {
+    surfaceEffect: props.appearance.surfaceEffect || 'solid',
+    surfaceOpacity: props.appearance.surfaceOpacity || 0,
+    surfaceBlur: props.appearance.surfaceBlur || 0,
+  }
   if (!dirty.value) {
     draft.value = cloneDraft()
     saved.value = settingsSnapshot(draft.value)
@@ -257,6 +267,12 @@ async function save() {
       advanced: cloneAdvanced(data.advanced),
     }
     saved.value = settingsSnapshot(draft.value)
+    committedSurface.value = {
+      surfaceEffect: draft.value.surfaceEffect,
+      surfaceOpacity: draft.value.surfaceOpacity,
+      surfaceBlur: draft.value.surfaceBlur,
+    }
+    applySurfacePreview(committedSurface.value.surfaceEffect, committedSurface.value.surfaceOpacity, committedSurface.value.surfaceBlur)
     if (!props.managed) { message.value = '个性化设置已保存。'; emit('updated') }
     return true
   } catch {
@@ -292,12 +308,12 @@ watch(
   [() => draft.value.surfaceEffect, () => draft.value.surfaceOpacity, () => draft.value.surfaceBlur],
   ([effect, opacity, blur]) => {
     if (dirty.value) applySurfacePreview(effect, opacity, blur)
-    else applySurfacePreview(props.appearance.surfaceEffect, props.appearance.surfaceOpacity, props.appearance.surfaceBlur)
+    else applySurfacePreview(committedSurface.value.surfaceEffect, committedSurface.value.surfaceOpacity, committedSurface.value.surfaceBlur)
   },
 )
 
 onBeforeUnmount(() => {
-  applySurfacePreview(props.appearance.surfaceEffect, props.appearance.surfaceOpacity, props.appearance.surfaceBlur)
+  applySurfacePreview(committedSurface.value.surfaceEffect, committedSurface.value.surfaceOpacity, committedSurface.value.surfaceBlur)
 })
 
 defineExpose({ draft, dirty, busy: computed(() => busy.value || imageBusy.value || assetsBusy.value || fontBusy.value), save })
