@@ -197,7 +197,7 @@ func TestUninstallDynamicPackageKeepOrPurgeConfigBothDatabases(t *testing.T) {
 			Events:            []string{"character.create"},
 			Settings: []sdk.SettingField{
 				{Key: "api_key", Label: "API Key", Type: "secret"},
-				{Key: "greeting", Label: "Greeting", Type: "string", Default: "hi"},
+				{Key: "greeting", Label: "Greeting", Type: "text", Default: "hi"},
 			},
 		},
 		Protocol:    1,

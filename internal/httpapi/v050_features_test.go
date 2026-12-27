@@ -272,8 +272,8 @@ func TestV050OutfitsCollectionsAndCreatorStatsBothDatabases(t *testing.T) {
 			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 2, skinRecID, now)
 			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 3, skinRecID, now)
 			f.exec("INSERT INTO texture_likes(user_id,record_id,created_at) VALUES(?,?,?)", 2, capeRecID, now)
-			f.exec("INSERT INTO wardrobe(user_id,record_id) VALUES(?,?)", 2, skinRecID)
-			f.exec("INSERT INTO wardrobe(user_id,record_id) VALUES(?,?)", 3, capeRecID)
+			f.exec("INSERT INTO wardrobe(user_id,record_id,display_name,collected_at) VALUES(?,?,?,?)", 2, skinRecID, "Creator Skin", now)
+			f.exec("INSERT INTO wardrobe(user_id,record_id,display_name,collected_at) VALUES(?,?,?,?)", 3, capeRecID, "Creator Cape", now)
 
 			creatorResp := f.call(0, "GET", "/api/creators/1", nil)
 			webStatus(t, creatorResp, 200)

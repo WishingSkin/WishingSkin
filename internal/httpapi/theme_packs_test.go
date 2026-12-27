@@ -290,12 +290,13 @@ func TestDynamicPluginThemeUpgradeCapacityAndUninstallBothDatabases(t *testing.T
 			// Install plugin v1 with theme "plug.v1".
 			pkgV1 := rp.Package{
 				Manifest: sdk.Manifest{
-					ID:          "example.themeplug",
-					Name:        "Theme Plugin",
-					Version:     "1.0.0",
-					Permissions: []string{"routes.admin"},
+					ID:                "example.themeplug",
+					Name:              "Theme Plugin",
+					Version:           "1.0.0",
+					SettingsNamespace: "example.themeplug",
+					Permissions:       []string{"routes.admin", "themes"},
 				},
-				Protocol:    1,
+				Protocol:    2,
 				Executables: map[string]string{runtime.GOOS + "/" + runtime.GOARCH: filepath.Base(exe)},
 				Routes:      []rp.Route{{Method: "POST", Path: "/data", Access: "admin"}},
 				Themes:      []sdk.ThemeContribution{{ID: "plug.v1", Path: "themes/v1.wstheme.zip"}},
